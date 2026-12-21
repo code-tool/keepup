@@ -103,7 +103,7 @@ Config is loaded from environment variables. If `APP_ENV` is unset, `keepup` loa
 | `REDIS_PORT` | `6379` | Redis port |
 | `REDIS_DBNO` | `7` | Redis logical DB number |
 | `TTL_SECONDS` | `300` | expiry for every stored entry |
-| `CVE_TTL_SECONDS` | `<cve_ttl_seconds>` | expiry for every stored CVE (`cve:*` keys) |
+| `CVE_TTL_SECONDS` | `43200` | expiry for every stored CVE (`cve:*` keys) |
 | `PACKAGE_NAMES` | see [below](#package-names-map) | JSON map of package names for EOL and CVE lookups; code default `{}` when unset |
 | `PORTFOLIO_DIR` | none | optional, directory with team maintenance catalogs, enables the [maintenance portfolio](#maintenance-portfolio) metrics when set |
 
@@ -260,6 +260,20 @@ An end-to-end shell script also exercises both endpoints against a running serve
 # start the server first (see Quick start), then:
 cd tests/end-to-end && ./run.sh
 ```
+
+### Local stack (Redis, Prometheus, Grafana)
+
+`tests/end-to-end/docker/` runs Redis, Prometheus and Grafana with Docker Compose, while `keepup` runs on the host (see [Quick start](#quick-start)):
+
+```bash
+cd tests/end-to-end/docker && docker compose up -d
+```
+
+- Redis - `127.0.0.1:6379`, used by `keepup` from `src/.env`;
+- Prometheus - `http://localhost:9090`, scrapes `keepup` on the host at `host.docker.internal:9101`;
+- Grafana - `http://localhost:3000`, with the Prometheus datasource and the dashboards `Packages versions`, `Helm Charts Versions` and `CVE` provisioned from `grafana/provisioning/`.
+
+To see data in Grafana, push test data (`./run.sh` above) and, for CVEs, run `cd src && go run main.go --run cve`.
 
 ## Deploying with Helm
 
