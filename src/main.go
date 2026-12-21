@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"flag"
 	"fmt"
 	"keepup/src/config"
+	"keepup/src/cve"
 	"keepup/src/handler"
 	"keepup/src/metrics"
 	"keepup/src/portfolio"
@@ -32,6 +35,12 @@ var (
 )
 
 func main() {
+	run := flag.String("run", "", "run task and exit: cve")
+	flag.Parse()
+	if flag.NArg() > 0 || (*run != "" && *run != "cve") {
+		log.Fatalf("Invalid arguments: %v", os.Args[1:])
+	}
+
 	ctx := context.Background()
 
 	db, err := strconv.Atoi(config.GetConfig().REDIS_DBNO)
@@ -48,24 +57,41 @@ func main() {
 		log.Fatalf("Can't configure TTL_SECONDS: %v", err)
 	}
 
+	cveTTLSeconds, err := strconv.Atoi(config.GetConfig().CVE_TTL_SECONDS)
+	if err != nil {
+		log.Fatalf("Can't configure CVE_TTL_SECONDS: %v", err)
+	}
+
+	var packageNames config.PackageNames
+	if err := json.Unmarshal([]byte(config.GetConfig().PACKAGE_NAMES), &packageNames); err != nil {
+		log.Fatalf("Can't configure PACKAGE_NAMES: %v", err)
+	}
+
+	if *run == "cve" {
+		cve.RunCVECollection(ctx, con, cveTTLSeconds, packageNames)
+		return
+	}
+
 	PackageHandler = &handler.PackageVersionsHandler{
 		PackageVersions: &handler.PackageVersionss{
 			Items: make(map[uuid.UUID]handler.PackageVersions),
 		},
-		Client:   con,
-		Context:  ctx,
-		ApiToken: config.GetConfig().API_TOKEN,
-		TTL:      ttlSeconds,
+		Client:       con,
+		Context:      ctx,
+		ApiToken:     config.GetConfig().API_TOKEN,
+		TTL:          ttlSeconds,
+		PackageNames: packageNames,
 	}
 
 	kubeClusterHandler = &handler.KubernetesClusterMiddleware{
 		Clusters: &handler.KubernetesClusters{
 			Items: make(map[uuid.UUID]handler.KubernetesCluster),
 		},
-		Context:  ctx,
-		Client:   con,
-		ApiToken: config.GetConfig().API_TOKEN,
-		TTL:      ttlSeconds,
+		Context:      ctx,
+		Client:       con,
+		ApiToken:     config.GetConfig().API_TOKEN,
+		TTL:          ttlSeconds,
+		PackageNames: packageNames,
 	}
 
 	packageCollector := metrics.PackageVersionsCollector{
@@ -76,8 +102,14 @@ func main() {
 		ClusterInfo: kubeClusterHandler,
 	}
 
+	cveCollector := metrics.CVECollector{
+		Client:  con,
+		Context: ctx,
+	}
+
 	prometheus.MustRegister(packageCollector)
 	prometheus.MustRegister(HelmCollector)
+	prometheus.MustRegister(cveCollector)
 
 	if dir := os.Getenv("PORTFOLIO_DIR"); dir != "" {
 		catalog, err := portfolio.LoadDir(dir)

@@ -1,6 +1,6 @@
 # keepup
 
-A lightweight Prometheus exporter that collects infrastructure inventory pushed by remote agents - package versions (with end-of-life enrichment) and Kubernetes/Helm deployments - and exposes it as metrics.
+A lightweight Prometheus exporter that collects infrastructure inventory pushed by remote agents - package versions (with end-of-life enrichment) and Kubernetes/Helm deployments - and exposes it as metrics. On demand, it also collects known vulnerabilities (CVEs) for the collected packages from the [NVD](https://nvd.nist.gov/).
 
 `keepup` holds no state of its own: Redis is both the write buffer and the read source. Agents `PUT` JSON, `keepup` validates and stores it with a TTL, and Prometheus scrapes `/metrics` on demand.
 
@@ -9,9 +9,11 @@ A lightweight Prometheus exporter that collects infrastructure inventory pushed 
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [Configuration](#configuration)
+  - [Package names map](#package-names-map)
 - [API](#api)
   - [`PUT /package-version`](#put-package-version)
   - [`PUT /helm-cluster`](#put-helm-cluster)
+- [CVE collection](#cve-collection)
 - [Metrics](#metrics)
 - [Maintenance portfolio](#maintenance-portfolio)
 - [Testing](#testing)
@@ -26,22 +28,34 @@ A lightweight Prometheus exporter that collects infrastructure inventory pushed 
 │ pkg-vers│ --------------->│ handler --> Redis │<---------│ /metrics   |
 │ helm    │                 │           (TTL)   │          │            │
 -----------                 ---------------------          --------------
+                                          ▲
+                                          │ cve:* (TTL)
+                            ---------------------          --------------
+                            │ keepup --run cve  │<-------->│ NVD API    │
+                            ---------------------          --------------
 ```
 
 Every data domain follows the same shape:
 
-| Domain | Endpoint | Redis key | Metric |
+| Domain | Written by | Redis key | Metric |
 |---|---|---|---|
 | Package versions | `PUT /package-version` | SHA1 of `{data_center}-{host_ip}-PACKAGE_UUID` | `package_version_info` |
 | Kubernetes / Helm | `PUT /helm-cluster` | SHA1 of `{cluster_name}` | `kubernetes_cluster_info` |
+| CVEs | `keepup --run cve` | `cve:{cve_id}:{package}:{version}` | `cve` |
 
 On each scrape, the collector `SCAN`s all Redis keys for the domain, deserializes every entry, and emits one Prometheus metric per entity - there is no in-memory cache, so every scrape hits Redis directly.
 
-**EOL enrichment**: every `package-version` and `helm-cluster` push is checked against `endoflife.date`, cached in Redis for 7 days under `eol_cache:all_packages`. Supported packages: `redis`, `memcached`, `mongodb`, `mysql`, `rabbitmq`, `envoy`, `debian`, `postgresql`, `elasticsearch`, `php`, `gitlab-runner`, `linux`, `openbao`, `metallb`, `authentik`, `argo-cd`, `nginx`, `kibana`, `grafana`. The installed version is matched to its release cycle by `major.minor`, falling back to `major` (Debian epoch prefixes like `5:7.0.15-1~deb12u1` are stripped down to `7.0`):
+**EOL enrichment**: every `package-version` and `helm-cluster` push is checked against `endoflife.date`, cached in Redis for 7 days under `eol_cache:all_packages`. Products are looked up by the name from the [package names map](#package-names-map) (`eol.package`); packages and charts absent from the map are skipped with the log line `EOL: <package_name> skipping because absent in map` and reported as `newest_version=unknown`, `current_version_eof=false`. The installed version is matched to its release cycle by `major.minor`, falling back to `major` (Debian epoch prefixes like `5:7.0.15-1~deb12u1` are stripped down to `7.0`):
 
 - `current_version_eof` - EOL of the installed cycle: a date, `true`/`false`, or `unknown` if the cycle isn't listed.
 - `newest_version` - `major.minor` of the newest release.
 - `expired` - `true` once the installed cycle has reached its EOL. An older release that is still supported is not expired.
+
+The EOL cache is rebuilt only on a push when the cache key is missing - not on scrape and not on restart. After changing the package names map, delete the cache by hand so new products are fetched right away:
+
+```bash
+redis-cli -n <REDIS_DBNO> DEL eol_cache:all_packages
+```
 
 ## Quick start
 
@@ -50,6 +64,9 @@ Requires Go and a local Redis instance.
 ```bash
 # run locally - must run from src/ so .env is found
 cd src && go run main.go
+
+# collect CVEs once and exit (run in a separate terminal while the server is running)
+cd src && go run main.go --run cve
 
 # build a binary
 go build -o keepup src/main.go
@@ -64,9 +81,18 @@ The server listens on `LISTEN_PORT` (default `9101` in dev) and exposes:
 - `GET /metrics` - Prometheus scrape endpoint (no auth)
 - `GET /healthcheck` - liveness probe
 
+Command-line arguments:
+
+| Command | Result |
+|---|---|
+| `keepup` | starts the HTTP server |
+| `keepup --run cve` | collects CVEs into Redis and exits, see [CVE collection](#cve-collection) |
+| `--run <other value>` or extra arguments | exits with `Invalid arguments: [...]` |
+| unknown flag (e.g. `--foo`) | exits with an error from Go's `flag` package |
+
 ## Configuration
 
-Config is loaded from environment variables. If `APP_ENV` is unset, `keepup` loads `src/.env` (development only). **All fields are required** - the app panics at startup if any are missing.
+Config is loaded from environment variables. If `APP_ENV` is unset, `keepup` loads `src/.env` (development only). **All fields are required unless a code default is noted** - the app panics at startup if any are missing.
 
 | Variable | Default (`.env`) | Purpose |
 |---|---|---|
@@ -77,7 +103,25 @@ Config is loaded from environment variables. If `APP_ENV` is unset, `keepup` loa
 | `REDIS_PORT` | `6379` | Redis port |
 | `REDIS_DBNO` | `7` | Redis logical DB number |
 | `TTL_SECONDS` | `300` | expiry for every stored entry |
+| `CVE_TTL_SECONDS` | `<cve_ttl_seconds>` | expiry for every stored CVE (`cve:*` keys) |
+| `PACKAGE_NAMES` | see [below](#package-names-map) | JSON map of package names for EOL and CVE lookups; code default `{}` when unset |
 | `PORTFOLIO_DIR` | none | optional, directory with team maintenance catalogs, enables the [maintenance portfolio](#maintenance-portfolio) metrics when set |
+
+### Package names map
+
+The same product can be named differently by agents, `endoflife.date` and the NVD (e.g. `debian` vs `debian_linux`). `PACKAGE_NAMES` maps every name sent by agents (`package_name` or `chart_name` - both are looked up in the same map) to the name used for each lookup:
+
+```
+PACKAGE_NAMES='{
+  "debian": {"eol": {"package": "debian"}, "cve": {"package": "debian_linux"}},
+  "redis":  {"eol": {"package": "redis"},  "cve": {"package": "redis"}}
+}'
+```
+
+- `eol.package` - product name on `endoflife.date`;
+- `cve.package` - product name in NVD CPE names;
+- packages absent from the map are skipped by both EOL enrichment and CVE collection (with a log line);
+- the map is read once at startup - restart `keepup` to apply changes (and see the EOL cache note in [How it works](#how-it-works)).
 
 ## API
 
@@ -121,12 +165,35 @@ All data endpoints require an `x-api-token` header matching `API_TOKEN`, and acc
 
 Unlike the other two endpoints, the request body maps directly onto the stored struct (no wrapper key, no field filtering).
 
+## CVE collection
+
+CVE collection is a separate run mode: `keepup --run cve` collects CVEs, writes them to Redis and exits. It does not start the HTTP server, so it can run alongside the long-running `keepup`, which serves the `cve` metric from Redis on its usual port. The two processes share nothing but Redis. Run it by hand or on a schedule.
+
+```
+Redis (hosts + clusters) --> package -> versions --> names from PACKAGE_NAMES (cve.package)
+  --> NVD CPE API --> CPE names --> NVD CVE API --> CVEs + CVSS --> Redis cve:* (TTL)
+```
+
+1. **Packages** - reads all hosts and clusters from Redis and collects every package/chart name with its versions. Entries with an empty name or an empty/`unknown` version are skipped.
+2. **Names** - each name is replaced by its `cve.package` from the [package names map](#package-names-map). Names absent from the map are skipped with the log line `CVE: <package_name> skipping because absent in map`. Names mapped to the same NVD name are merged with their versions.
+3. **CPEs** - for each package and version, the NVD CPE API is queried with `cpe:2.3:*:*:<package>:<version>*`. Deprecated CPE names are replaced by the names they are deprecated by. Products with no CPE in NVD are logged with `No CPE products found` and skipped.
+4. **CVEs** - for each CPE name, the NVD CVE API returns its CVEs. The score is taken from the first `Primary` CVSS metric in the order 4.0, 3.1, 3.0, 2.0; a CVE without a `Primary` metric is kept with score `0` and an empty severity.
+5. **Save** - duplicates (same CVE ID, package and version) are removed, and every CVE is written to `cve:{cve_id}:{package}:{version}` with `CVE_TTL_SECONDS`. Redis is written only at the end of the run.
+
+Errors and limits:
+
+- NVD requests have a 30s timeout and are paused between calls (5s after a CPE request, 10s after a CVE request) to stay within NVD rate limits, so a full run takes a while.
+- Timeouts, `429` and `5xx` responses are retried up to 5 times, 60s apart. Any other error, or the 5th failed attempt, stops the run with a panic. CVEs from the previous run stay in Redis until their TTL expires.
+- Agents report versions as `major.minor`, so the CPE match is a prefix match (`<version>*`) and may include CVEs of other patch versions (false positives).
+- The `package` label holds the NVD name (e.g. `debian_linux`), not the name sent by agents.
+
 ## Metrics
 
 | Metric | Labels                                                                                                                                    |
 |---|-------------------------------------------------------------------------------------------------------------------------------------------|
 | `package_version_info` | `id`, `package_name`, `current_version`, `current_version_eof`, `newest_version`, `expired`, `data_center`, `host_ip`, `team`, `environment` |
 | `kubernetes_cluster_info` | `id`, `cluster_name`, `kube_version`, `chart_name`, `chart_version`, `chart_namespace`, `current_version_eof`, `newest_version`, `expired`, `team`, `environment` |
+| `cve` | `id`, `package`, `version`, `base_severity`, `base_score` - the value is the CVSS base score |
 
 Maintenance metrics are listed in [Maintenance portfolio](#maintenance-portfolio).
 
@@ -179,11 +246,13 @@ sum by (team) (maintenance_hours_annual) / on (team) maintenance_capacity_hours 
 
 ## Testing
 
-Unit tests cover the handler, metrics and portfolio packages against an in-process fake Redis ([`miniredis`](https://github.com/alicebob/miniredis)) - no external services required:
+Unit tests cover the cve, handler, metrics and portfolio packages against an in-process fake Redis ([`miniredis`](https://github.com/alicebob/miniredis)) - no external services required:
 
 ```bash
 go test ./...
 ```
+
+The `cve`, `handler` and `metrics` packages load the config at test start, and `go test` runs each package from its own directory. Without `APP_ENV` set, each of them needs a copy of `src/.env` in its directory (`src/cve/`, `src/handler/`, `src/metrics/`); otherwise the test panics with `Error loading .env file.`
 
 An end-to-end shell script also exercises both endpoints against a running server:
 
