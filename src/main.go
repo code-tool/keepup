@@ -112,6 +112,10 @@ func main() {
 	prometheus.MustRegister(packageCollector)
 	prometheus.MustRegister(HelmCollector)
 	prometheus.MustRegister(cveCollector)
+	prometheus.MustRegister(metrics.CVECountCollector{
+		PackageInfo: PackageHandler,
+		ClusterInfo: kubeClusterHandler,
+	})
 
 	if dir := os.Getenv("PORTFOLIO_DIR"); dir != "" {
 		catalog, err := portfolio.LoadDir(dir)

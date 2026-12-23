@@ -12,8 +12,8 @@ func TestUpstreamVersion(t *testing.T) {
 		"unknown":                "",
 		"":                       "",
 	} {
-		if got := upstreamVersion(raw); got != want {
-			t.Errorf("upstreamVersion(%q) = %q, want %q", raw, got, want)
+		if got := UpstreamVersion(raw); got != want {
+			t.Errorf("UpstreamVersion(%q) = %q, want %q", raw, got, want)
 		}
 	}
 }

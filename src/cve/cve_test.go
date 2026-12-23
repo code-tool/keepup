@@ -751,19 +751,48 @@ func TestLoadCVEsFromRedis_RedisError(t *testing.T) {
 }
 
 // tests the LoadCVEsFromRedis() function
-// to verify that invalid JSON in a cve:* key returns an error
-func TestLoadCVEsFromRedis_InvalidJSON(t *testing.T) {
+// to verify that a broken cve:* key doesn't hide the others
+func TestLoadCVEsFromRedis_SkipsInvalidJSON(t *testing.T) {
 	mr := miniredis.RunT(t)
 	con := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	mr.Set("cve:CVE-2023-0001:redis:7.2", `not json`)
+	mr.Set("cve:CVE-2023-0002:redis:7.2", `{"id":"CVE-2023-0002"}`)
 
-	_, err := LoadCVEsFromRedis(context.Background(), con)
+	got, err := LoadCVEsFromRedis(context.Background(), con)
+	if err != nil {
+		t.Fatalf("LoadCVEsFromRedis() error = %v", err)
+	}
+	if len(got) != 1 || got[0].CVE.ID != "CVE-2023-0002" {
+		t.Errorf("LoadCVEsFromRedis() = %v, want only CVE-2023-0002", got)
+	}
+}
 
-	got := err != nil
-	want := true
+// scanTwiceHook repeats every key returned by SCAN and adds one that is already gone.
+type scanTwiceHook struct{ failScanHook }
 
-	if got != want {
-		t.Errorf("LoadCVEsFromRedis() error = %v, want %v", got, want)
+func (h *scanTwiceHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		if scan, ok := cmd.(*redis.ScanCmd); ok && err == nil {
+			keys, cursor := scan.Val()
+			scan.SetVal(append(append(keys, keys...), "cve:expired"), cursor)
+		}
+		return err
+	}
+}
+
+func TestLoadCVEsFromRedis_RepeatedAndExpiredKeys(t *testing.T) {
+	mr := miniredis.RunT(t)
+	con := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	con.AddHook(&scanTwiceHook{})
+	mr.Set("cve:CVE-2023-0001:redis:7.2", `{"id":"CVE-2023-0001"}`)
+
+	got, err := LoadCVEsFromRedis(context.Background(), con)
+	if err != nil {
+		t.Fatalf("LoadCVEsFromRedis() error = %v", err)
+	}
+	if len(got) != 1 {
+		t.Errorf("LoadCVEsFromRedis() = %v, want 1 item", got)
 	}
 }
 

@@ -41,7 +41,7 @@ Every data domain follows the same shape:
 |---|---|---|---|
 | Package versions | `PUT /package-version` | SHA1 of `{data_center}-{host_ip}-PACKAGE_UUID` | `package_version_info` |
 | Kubernetes / Helm | `PUT /helm-cluster` | SHA1 of `{cluster_name}` | `kubernetes_cluster_info` |
-| CVEs | `keepup --run cve` | `cve:{cve_id}:{package}:{version}` | `cve` |
+| CVEs | `keepup --run cve` | `cve:{cve_id}:{package}:{version}`, `cve_summary:{package}:{version}` | `cve`, `package_cve_count`, `helm_cve_count` |
 
 On each scrape, the collector `SCAN`s all Redis keys for the domain, deserializes every entry, and emits one Prometheus metric per entity - there is no in-memory cache, so every scrape hits Redis directly.
 
@@ -181,7 +181,7 @@ Redis (hosts + clusters) --> package -> versions --> NVD products from PACKAGE_N
 3. **CVEs** - all CVEs of each `vendor:product` are downloaded from the NVD, whatever the version.
 4. **Matching** - every version is checked against the affected version ranges locally. Ranges that end with a date instead of a version are skipped.
 5. **Score** - the first `Primary` CVSS metric in the order 4.0, 3.1, 3.0, 2.0, or the first `Secondary` one if there is no `Primary`. A CVE without a score is kept with score `0` and an empty severity.
-6. **Save** - after each package, its CVEs are written to `cve:{cve_id}:{package}:{version}` with `CVE_TTL_SECONDS`.
+6. **Save** - after each package, its CVEs are written to `cve:{cve_id}:{package}:{version}`, and the number of CVEs by severity to `cve_summary:{package}:{version}`, both with `CVE_TTL_SECONDS`. The summary is written only if all products of the package were collected.
 
 Errors and limits:
 
@@ -199,6 +199,15 @@ Errors and limits:
 | `package_version_info` | `id`, `package_name`, `current_version`, `current_version_eof`, `newest_version`, `expired`, `data_center`, `host_ip`, `team`, `environment` |
 | `kubernetes_cluster_info` | `id`, `cluster_name`, `kube_version`, `chart_name`, `chart_version`, `chart_namespace`, `current_version_eof`, `newest_version`, `expired`, `team`, `environment` |
 | `cve` | `id`, `package`, `version`, `base_severity`, `base_score` - the value is the CVSS base score |
+| `package_cve_count` | `package_name`, `version`, `data_center`, `host_ip`, `team`, `environment`, `severity` - number of CVEs |
+| `helm_cve_count` | `chart_name`, `version`, `cluster_name`, `chart_namespace`, `team`, `environment`, `severity` - number of CVEs |
+
+`severity` is `critical`, `high`, `medium`, `low` or `unknown` (no score in NVD). A checked version has all five series, so `0` means no known CVEs, while **no series means the version was not checked**: the package is not in the map, the collection has not run, or one of its NVD products failed or returned nothing.
+
+```promql
+package_cve_count{severity="critical", environment="prod"} > 0     # vulnerable hosts
+cve{package="redis", version="7.4.7"}                              # what exactly is found
+```
 
 Maintenance metrics are listed in [Maintenance portfolio](#maintenance-portfolio).
 

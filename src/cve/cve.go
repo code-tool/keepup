@@ -42,6 +42,7 @@ func RunCVECollection(ctx context.Context, con *redis.Client, ttlSeconds int, pa
 	var failed []string
 	for _, pkg := range packages {
 		var vulnerabilities []Vulnerability
+		complete := true
 		for _, product := range pkg.Products {
 			cves, err := fetchProductCVEs(ctx, product)
 			if ctx.Err() != nil {
@@ -50,15 +51,24 @@ func RunCVECollection(ctx context.Context, con *redis.Client, ttlSeconds int, pa
 			if err != nil {
 				log.Printf("CVE: %s: %s failed: %v", pkg.Package, product, err)
 				failed = append(failed, product)
+				complete = false
 				continue
 			}
 			logProduct(product, cves)
+			if len(cves) == 0 {
+				complete = false
+			}
 			vulnerabilities = append(vulnerabilities, matchVersions(pkg, product, cves)...)
 		}
 
 		vulnerabilities = deduplicateVulnerabilities(vulnerabilities)
 		if err := saveCVEsToRedis(ctx, con, vulnerabilities, ttlSeconds); err != nil {
 			return err
+		}
+		if complete {
+			if err := saveSummaries(ctx, con, pkg, vulnerabilities, ttlSeconds); err != nil {
+				return err
+			}
 		}
 		log.Printf("CVE: %s %v: saved %d CVEs", pkg.Package, pkg.Versions, len(vulnerabilities))
 	}
@@ -125,12 +135,12 @@ func collectPackages(ctx context.Context, con *redis.Client, packageNames packag
 	}
 	for _, host := range hosts.Items {
 		for name, detail := range host.Packages {
-			add(name, upstreamVersion(detail.FullVersion))
+			add(name, UpstreamVersion(detail.FullVersion))
 		}
 	}
 	for _, cluster := range clusters.Items {
 		for _, chart := range cluster.HelmCharts {
-			add(chart.ChartName, cleanVersion(chart.ChartVersion))
+			add(chart.ChartName, CleanVersion(chart.ChartVersion))
 		}
 	}
 
@@ -203,37 +213,47 @@ func saveCVEsToRedis(ctx context.Context, con *redis.Client, vulnerabilities []V
 }
 
 func LoadCVEsFromRedis(ctx context.Context, con *redis.Client) ([]Vulnerability, error) {
-	var vulnerabilities []Vulnerability
+	cves, err := loadJSON[CVE](ctx, con, "cve:*")
+	if err != nil {
+		return nil, err
+	}
+	vulnerabilities := make([]Vulnerability, 0, len(cves))
+	for _, cve := range cves {
+		vulnerabilities = append(vulnerabilities, Vulnerability{CVE: cve})
+	}
+	return vulnerabilities, nil
+}
 
-	var cursor uint64
-
-	for {
-		keys, nextCursor, err := con.Scan(ctx, cursor, "cve:*", 100).Result()
-		if err != nil {
-			return nil, fmt.Errorf("scan CVE keys: %w", err)
-		}
-
-		for _, key := range keys {
-			data, err := con.Get(ctx, key).Bytes()
-			if err != nil {
-				return nil, fmt.Errorf("read CVE key %s: %w", key, err)
-			}
-
-			var cve CVE
-			if err := json.Unmarshal(data, &cve); err != nil {
-				return nil, fmt.Errorf("unmarshal CVE key %s: %w", key, err)
-			}
-
-			vulnerabilities = append(vulnerabilities, Vulnerability{
-				CVE: cve,
-			})
-		}
-
-		cursor = nextCursor
-		if cursor == 0 {
-			break
-		}
+func loadJSON[T any](ctx context.Context, con *redis.Client, pattern string) ([]T, error) {
+	// SCAN may return the same key more than once.
+	unique := make(map[string]struct{})
+	iter := con.Scan(ctx, 0, pattern, 1000).Iterator()
+	for iter.Next(ctx) {
+		unique[iter.Val()] = struct{}{}
+	}
+	if err := iter.Err(); err != nil {
+		return nil, fmt.Errorf("scan %s: %w", pattern, err)
 	}
 
-	return vulnerabilities, nil
+	items := make([]T, 0, len(unique))
+	for keys := range slices.Chunk(slices.Sorted(maps.Keys(unique)), 1000) {
+		values, err := con.MGet(ctx, keys...).Result()
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", pattern, err)
+		}
+		for i, value := range values {
+			data, ok := value.(string)
+			if !ok {
+				// Expired between SCAN and MGET.
+				continue
+			}
+			var item T
+			if err := json.Unmarshal([]byte(data), &item); err != nil {
+				log.Printf("Can't unmarshal %s: %v", keys[i], err)
+				continue
+			}
+			items = append(items, item)
+		}
+	}
+	return items, nil
 }
