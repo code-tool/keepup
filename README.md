@@ -209,6 +209,7 @@ Errors and limits:
 - Network errors, `403`, `429` and `5xx` are tried 3 times, 30s apart. A product that still fails is skipped, the rest are collected, and the run exits with an error listing the failed products. CVEs from the previous run stay in Redis until their TTL expires.
 - Check the log for `NVD has no CVEs for ...` (a wrong name) and for an old `newest published` date (a renamed product).
 - An image tag without a patch version is reported as `.0` (`nginx:1.25` -> `1.25.0`), so CVEs fixed in later patches may be listed.
+- NVD publishes some CVEs without the affected products (status `Deferred` or `Awaiting Analysis`). They can't be matched, so `0` is not a proof that a version is safe. `ingress-nginx` is not in the map for this reason: about half of its CVEs, including the critical CVE-2025-1974, have no product data.
 - Fixes backported by a distribution without changing the upstream version are not recognized.
 - `mysql` covers both Oracle MySQL and Percona Server, so some CVEs may not apply to Percona builds.
 
@@ -222,7 +223,7 @@ Errors and limits:
 | `package_cve_count` | `package_name`, `version`, `data_center`, `host_ip`, `team`, `environment`, `severity` - number of CVEs |
 | `helm_cve_count` | `chart_name`, `version`, `cluster_name`, `chart_namespace`, `team`, `environment`, `severity` - number of CVEs |
 
-`severity` is `critical`, `high`, `medium`, `low` or `unknown` (no score in NVD). A checked version has all five series, so `0` means no known CVEs, while **no series means the version was not checked**: the package is not in the map, the collection has not run, or one of its NVD products failed or returned nothing.
+`severity` is `critical`, `high`, `medium`, `low` or `unknown` (no score in NVD). A checked version has all five series, so `0` means NVD lists no CVEs for it, while **no series means the version was not checked**: the package is not in the map, the collection has not run, or one of its NVD products failed or returned nothing.
 
 ```promql
 package_cve_count{severity="critical", environment="prod"} > 0     # vulnerable hosts
