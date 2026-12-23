@@ -171,6 +171,26 @@ Unlike the other two endpoints, the request body maps directly onto the stored s
 
 CVE collection is a separate run mode: `keepup --run cve` collects CVEs, writes them to Redis and exits. It does not start the HTTP server, so it can run alongside the long-running `keepup`, which serves the `cve` metric from Redis on its usual port. The two processes share nothing but Redis. Run it by hand or on a schedule.
 
+In Kubernetes, the chart runs it as a CronJob. **It works only with an external Redis**: the bundled one is reachable only from inside the keepup pod, so the chart refuses to render `cve.enabled` together with `redis.enabled`.
+
+```yaml
+redis:
+  enabled: false
+redisAddr: redis.example.svc
+cve:
+  enabled: true
+  schedule: "0 */6 * * *"
+```
+
+- The job needs outbound access to `services.nvd.nist.gov`.
+- A new version gets its CVE metrics after the next run. To run it right away: `kubectl create job --from=cronjob/keepup-cve keepup-cve-manual`.
+- Keep `cveTtlSeconds` longer than two schedule intervals, so one failed run doesn't drop the metrics.
+- The job fails if any NVD product failed, so failures can be alerted on with kube-state-metrics:
+
+```promql
+time() - kube_cronjob_status_last_successful_time{cronjob="keepup-cve"} > 13 * 3600
+```
+
 ```
 Redis (hosts + clusters) --> package -> versions --> NVD products from PACKAGE_NAMES (cve)
   --> NVD CVE API --> match versions locally --> CVEs + CVSS --> Redis cve:* (TTL)
