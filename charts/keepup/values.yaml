@@ -90,7 +90,12 @@ redisAddr: 127.0.0.1
 redisPort: '6379'
 redisDbNo: '7'
 ttlSeconds: '21600'
-cveTtlSeconds: '43200'
+# Scheduled CVE collection, works only with an external Redis (redis.enabled: false)
+cve:
+  enabled: false
+  schedule: "0 */6 * * *"
+# Keep it longer than two schedule intervals, so one failed run doesn't drop the metrics
+cveTtlSeconds: '50400'
 
 # Replaces the built-in map (src/packagenames/default.json) when set
 packageNames: {}
