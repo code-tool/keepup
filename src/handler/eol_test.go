@@ -230,7 +230,7 @@ func TestUpdateEOLCache_SkipsEmptyAndDuplicateProducts(t *testing.T) {
 	names, err := packagenames.Parse(`{
 		"redis":    {"eol": {"package": "redis"}},
 		"redis-ha": {"eol": {"package": "redis"}},
-		"proxysql": {"cve": {"package": "proxysql"}}
+		"proxysql": {"cve": ["proxysql:proxysql"]}
 	}`)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

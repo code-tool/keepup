@@ -109,19 +109,19 @@ Config is loaded from environment variables. If `APP_ENV` is unset, `keepup` loa
 
 ### Package names map
 
-The same product can be named differently by agents, `endoflife.date` and the NVD (e.g. `debian` vs `debian_linux`). `PACKAGE_NAMES` maps every name sent by agents (`package_name` or `chart_name` - both are looked up in the same map) to the name used for each lookup:
+The same product can be named differently by agents, `endoflife.date` and the NVD (e.g. `nginx` vs `f5:nginx_open_source`). `PACKAGE_NAMES` maps every name sent by agents (`package_name` or `chart_name` - both are looked up in the same map) to the name used for each lookup:
 
 ```
 PACKAGE_NAMES='{
-  "debian": {"eol": {"package": "debian"}, "cve": {"package": "debian_linux"}},
-  "redis":  {"eol": {"package": "redis"},  "cve": {"package": "redis"}}
+  "debian": {"eol": {"package": "debian"}},
+  "nginx":  {"eol": {"package": "nginx"}, "cve": ["f5:nginx_open_source", "f5:nginx"]}
 }'
 ```
 
 The built-in map is `src/packagenames/default.json`. `PACKAGE_NAMES` replaces it as a whole, so list every product you need (Helm: `packageNames`).
 
 - `eol.package` - product name on `endoflife.date`; optional, omit to skip EOL enrichment;
-- `cve.package` - product name in NVD CPE names; optional, omit to skip CVE collection;
+- `cve` - list of NVD `vendor:product` names; optional, omit to skip CVE collection. List every name the product has had: NVD renames products (e.g. `vmware:rabbitmq` -> `broadcom:rabbitmq_server`), and the old name silently stops receiving new CVEs;
 - packages absent from the map are skipped by both EOL enrichment and CVE collection (with a log line);
 - the map is read once at startup - restart `keepup` to apply changes (and see the EOL cache note in [How it works](#how-it-works)).
 
@@ -172,22 +172,25 @@ Unlike the other two endpoints, the request body maps directly onto the stored s
 CVE collection is a separate run mode: `keepup --run cve` collects CVEs, writes them to Redis and exits. It does not start the HTTP server, so it can run alongside the long-running `keepup`, which serves the `cve` metric from Redis on its usual port. The two processes share nothing but Redis. Run it by hand or on a schedule.
 
 ```
-Redis (hosts + clusters) --> package -> versions --> names from PACKAGE_NAMES (cve.package)
-  --> NVD CPE API --> CPE names --> NVD CVE API --> CVEs + CVSS --> Redis cve:* (TTL)
+Redis (hosts + clusters) --> package -> versions --> NVD products from PACKAGE_NAMES (cve)
+  --> NVD CVE API --> match versions locally --> CVEs + CVSS --> Redis cve:* (TTL)
 ```
 
-1. **Packages** - reads all hosts and clusters from Redis and collects every package/chart name with its versions. Entries with an empty name or an empty/`unknown` version are skipped.
-2. **Names** - each name is replaced by its `cve.package` from the [package names map](#package-names-map). Names absent from the map are skipped with the log line `CVE: <package_name> skipping because absent in map`. Names mapped to the same NVD name are merged with their versions.
-3. **CPEs** - for each package and version, the NVD CPE API is queried with `cpe:2.3:*:*:<package>:<version>*`. Deprecated CPE names are replaced by the names they are deprecated by. Products with no CPE in NVD are logged with `No CPE products found` and skipped.
-4. **CVEs** - for each CPE name, the NVD CVE API returns its CVEs. The score is taken from the first `Primary` CVSS metric in the order 4.0, 3.1, 3.0, 2.0; a CVE without a `Primary` metric is kept with score `0` and an empty severity.
-5. **Save** - duplicates (same CVE ID, package and version) are removed, and every CVE is written to `cve:{cve_id}:{package}:{version}` with `CVE_TTL_SECONDS`. Redis is written only at the end of the run.
+1. **Packages** - reads all hosts and clusters from Redis and collects every package/chart name with its versions. Host packages use `full_version` without the Debian epoch and revision (`6:7.4.7-1rl1~bookworm1` -> `7.4.7`), charts use `version`. Entries without a version are skipped.
+2. **Products** - names absent from the [package names map](#package-names-map) are skipped with the log line `CVE: <package_name> skipping because absent in map`; names without `cve` are skipped silently.
+3. **CVEs** - all CVEs of each `vendor:product` are downloaded from the NVD, whatever the version.
+4. **Matching** - every version is checked against the affected version ranges locally. Ranges that end with a date instead of a version are skipped.
+5. **Score** - the first `Primary` CVSS metric in the order 4.0, 3.1, 3.0, 2.0, or the first `Secondary` one if there is no `Primary`. A CVE without a score is kept with score `0` and an empty severity.
+6. **Save** - after each package, its CVEs are written to `cve:{cve_id}:{package}:{version}` with `CVE_TTL_SECONDS`.
 
 Errors and limits:
 
-- NVD requests have a 30s timeout and are paused between calls (5s after a CPE request, 10s after a CVE request) to stay within NVD rate limits, so a full run takes a while.
-- Timeouts, `429` and `5xx` responses are retried up to 5 times, 60s apart. Any other error, or the 5th failed attempt, stops the run with a panic. CVEs from the previous run stay in Redis until their TTL expires.
-- Agents report versions as `major.minor`, so the CPE match is a prefix match (`<version>*`) and may include CVEs of other patch versions (false positives).
-- The `package` label holds the NVD name (e.g. `debian_linux`), not the name sent by agents.
+- Requests are paused for 6s to stay within the NVD rate limit; run time depends on the number of products, not versions or hosts.
+- Network errors, `403`, `429` and `5xx` are tried 3 times, 30s apart. A product that still fails is skipped, the rest are collected, and the run exits with an error listing the failed products. CVEs from the previous run stay in Redis until their TTL expires.
+- Check the log for `NVD has no CVEs for ...` (a wrong name) and for an old `newest published` date (a renamed product).
+- An image tag without a patch version is reported as `.0` (`nginx:1.25` -> `1.25.0`), so CVEs fixed in later patches may be listed.
+- Fixes backported by a distribution without changing the upstream version are not recognized.
+- `mysql` covers both Oracle MySQL and Percona Server, so some CVEs may not apply to Percona builds.
 
 ## Metrics
 
