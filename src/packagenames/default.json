@@ -17,5 +17,9 @@
   "argo-cd":       {"eol": {"package": "argo-cd"}, "cve": ["argoproj:argo_cd"]},
   "nginx":         {"eol": {"package": "nginx"}, "cve": ["f5:nginx_open_source", "f5:nginx"]},
   "kibana":        {"eol": {"package": "kibana"}, "cve": ["elastic:kibana"]},
-  "grafana":       {"eol": {"package": "grafana"}, "cve": ["grafana:grafana"]}
+  "grafana":       {"eol": {"package": "grafana"}, "cve": ["grafana:grafana"]},
+  "proxysql":      {"cve": ["proxysql:proxysql"]},
+  "synapse":       {"cve": ["element:synapse", "matrix:synapse"]},
+  "vaultwarden":   {"cve": ["dani-garcia:vaultwarden"]},
+  "flux-operator": {"cve": ["control-plane:flux_operator"]}
 }
