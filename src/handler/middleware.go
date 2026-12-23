@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"keepup/src/config"
 	"log"
 	"net/http"
 	"strings"
@@ -21,6 +22,7 @@ type PackageVersionsHandler struct {
 	Context         context.Context
 	ApiToken        string
 	TTL             int
+	PackageNames    config.PackageNames
 }
 type PackageDocument struct {
 	Packages map[string]string `json:"packages"`
@@ -36,11 +38,12 @@ type IDDocumentPackage struct {
 }
 
 type KubernetesClusterMiddleware struct {
-	Clusters *KubernetesClusters
-	Client   *redis.Client
-	Context  context.Context
-	ApiToken string
-	TTL      int
+	Clusters     *KubernetesClusters
+	Client       *redis.Client
+	Context      context.Context
+	ApiToken     string
+	TTL          int
+	PackageNames config.PackageNames
 }
 
 type ClusterDocument struct {
@@ -120,7 +123,7 @@ func (p *PackageVersionsHandler) handleInsertPackages(w http.ResponseWriter, r *
 	ttl := p.TTL
 
 	id, err := p.PackageVersions.Insert(pkg, p.Context, p.Client, func(packageName, version string) (string, string, error) {
-		return queryEndOfLifeAPI(packageName, version, p.Context, p.Client)
+		return queryEndOfLifeAPI(packageName, version, p.Context, p.Client, p.PackageNames)
 	}, ttl)
 
 	if errors.Is(err, ErrInvalidEnvironment) {
@@ -203,7 +206,7 @@ func (s *KubernetesClusterMiddleware) handleInsertCluster(w http.ResponseWriter,
 	}
 
 	id, err := s.Clusters.InsertClusterData(cluster, s.Context, s.Client, func(chartName, version string) (string, string, error) {
-		return queryEndOfLifeAPI(chartName, version, s.Context, s.Client)
+		return queryEndOfLifeAPI(chartName, version, s.Context, s.Client, s.PackageNames)
 	}, s.TTL)
 	if errors.Is(err, ErrInvalidEnvironment) {
 		http.Error(w, err.Error(), http.StatusBadRequest)

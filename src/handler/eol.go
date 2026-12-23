@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"keepup/src/config"
 	"log"
 	"net/http"
 	"strings"
@@ -21,37 +22,20 @@ const (
 
 var eolAPIBaseURL = "https://endoflife.date/api"
 
-// Products tracked on endoflife.date. Shared by package and Helm chart lookups,
-// both of which read the same cache document.
-var supportedEOLProducts = []string{
-	"redis",
-	"memcached",
-	"mongodb",
-	"mysql",
-	"rabbitmq",
-	"envoy",
-	"debian",
-	"postgresql",
-	"elasticsearch",
-	"php",
-	"gitlab-runner",
-	"linux",
-	"openbao",
-	"metallb",
-	"authentik",
-	"argo-cd",
-	"nginx",
-	"kibana",
-	"grafana",
-}
-
 // Returns the newest released version of the product and the EOL of the release cycle
-// that currentVersion belongs to. Products not on endoflife.date are reported as unknown
-// without touching the cache.
-func queryEndOfLifeAPI(productName, currentVersion string, ctx context.Context, con *redis.Client) (string, string, error) {
+// that currentVersion belongs to. The product name is taken from packageNames by packageName.
+// Packages absent in packageNames, and products not on endoflife.date, are reported as unknown.
+func queryEndOfLifeAPI(packageName, currentVersion string, ctx context.Context, con *redis.Client, packageNames config.PackageNames) (string, string, error) {
+	names, exists := packageNames[packageName]
+	if !exists {
+		log.Printf("EOL: %s skipping because absent in map", packageName)
+		return "unknown", "false", nil
+	}
+	productName := names.EOL.Package
+
 	response, err := getEOLData(ctx, con, productName)
 	if err != nil {
-		if err := updateEOLCache(ctx, con); err != nil {
+		if err := updateEOLCache(ctx, con, packageNames); err != nil {
 			return "", "", fmt.Errorf("failed to update cache: %w", err)
 		}
 		response, err = getEOLData(ctx, con, productName)
@@ -91,12 +75,13 @@ func findEOLCycle(entries []EndOfLifeEntry, version string) (EndOfLifeEntry, boo
 	return EndOfLifeEntry{}, false
 }
 
-func updateEOLCache(ctx context.Context, con *redis.Client) error {
+func updateEOLCache(ctx context.Context, con *redis.Client, packageNames config.PackageNames) error {
 	products := map[string][]EndOfLifeEntry{}
 	ttl := eolCacheTTL
 
 	httpClient := &http.Client{Timeout: 10 * time.Second}
-	for _, productName := range supportedEOLProducts {
+	for _, names := range packageNames {
+		productName := names.EOL.Package
 		apiURL := fmt.Sprintf("%s/%s.json", eolAPIBaseURL, productName)
 		entries, err := fetchEOLEntries(httpClient, apiURL)
 		if err != nil {
