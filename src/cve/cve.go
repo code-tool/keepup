@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"keepup/src/config"
 	"keepup/src/handler"
+	"keepup/src/packagenames"
 	"log"
 	"net"
 	"net/http"
@@ -84,7 +84,7 @@ type HTTPStatusError struct {
 	Status     string
 }
 
-func RunCVECollection(ctx context.Context, con *redis.Client, ttlSeconds int, packageNames config.PackageNames) {
+func RunCVECollection(ctx context.Context, con *redis.Client, ttlSeconds int, packageNames packagenames.Map) {
 	packages, err := collectPackages(ctx, con, packageNames)
 	if err != nil {
 		panic(err)
@@ -166,7 +166,7 @@ func sleep(seconds int) {
 	time.Sleep(time.Duration(seconds) * time.Second)
 }
 
-func collectPackages(ctx context.Context, con *redis.Client, packageNames config.PackageNames) ([]Package, error) {
+func collectPackages(ctx context.Context, con *redis.Client, packageNames packagenames.Map) ([]Package, error) {
 	var packageVersions handler.PackageVersionss
 	hosts, err := packageVersions.Scan(ctx, con)
 	if err != nil {
@@ -220,6 +220,9 @@ func collectPackages(ctx context.Context, con *redis.Client, packageNames config
 		names, exists := packageNames[packageName]
 		if !exists {
 			log.Printf("CVE: %s skipping because absent in map", packageName)
+			continue
+		}
+		if names.CVE.Package == "" {
 			continue
 		}
 

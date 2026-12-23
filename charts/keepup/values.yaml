@@ -90,3 +90,10 @@ redisAddr: 127.0.0.1
 redisPort: '6379'
 redisDbNo: '7'
 ttlSeconds: '21600'
+cveTtlSeconds: '43200'
+
+# Replaces the built-in map (src/packagenames/default.json) when set
+packageNames: {}
+#  redis:
+#    eol: {package: redis}
+#    cve: {package: redis}

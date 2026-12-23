@@ -16,6 +16,7 @@ const UUIDSuffix = "PACKAGE_UUID"
 
 type PackageDetail struct {
 	CurrentVersion    string `json:"current_version"`
+	FullVersion       string `json:"full_version"`
 	CurrentVersionEoF string `json:"current_version_eof"`
 	NewestVersion     string `json:"newest_version"`
 	Expired           bool   `json:"expired"`
@@ -107,6 +108,7 @@ func (c *PackageVersionss) Insert(
 
 		updatedPackages[name] = PackageDetail{
 			CurrentVersion:    currentVersion,
+			FullVersion:       versionDetail.CurrentVersion,
 			CurrentVersionEoF: eolDate,
 			NewestVersion:     latestVersion,
 			Expired:           expired,

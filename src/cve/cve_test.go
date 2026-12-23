@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"keepup/src/config"
+	"keepup/src/packagenames"
 	"reflect"
 	"strings"
 	"testing"
@@ -32,7 +32,7 @@ func TestRunCVECollection_PanicsOnRedisError(t *testing.T) {
 		}
 	}()
 
-	RunCVECollection(context.Background(), con, 60, config.PackageNames{})
+	RunCVECollection(context.Background(), con, 60, packagenames.Map{})
 }
 
 // failScanHook fails the SCAN with number failOn:
@@ -78,7 +78,7 @@ func TestCollectPackages_HostsRedisError(t *testing.T) {
 
 	con.AddHook(&failScanHook{failOn: 1})
 
-	got, err := collectPackages(context.Background(), con, config.PackageNames{})
+	got, err := collectPackages(context.Background(), con, packagenames.Map{})
 	if err == nil {
 		t.Fatalf("collectPackages() error = nil, want error")
 	}
@@ -102,7 +102,7 @@ func TestCollectPackages_HostsEmpty(t *testing.T) {
 	})
 	defer con.Close()
 
-	got, err := collectPackages(context.Background(), con, config.PackageNames{})
+	got, err := collectPackages(context.Background(), con, packagenames.Map{})
 	if err != nil {
 		t.Fatalf("collectPackages() error = %v, want nil", err)
 	}
@@ -125,7 +125,7 @@ func TestCollectPackages_HostsWithData(t *testing.T) {
 	})
 	defer con.Close()
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{
 		"redis": {"cve": {"package": "redis"}}
 	}`), &packageNames); err != nil {
@@ -160,7 +160,7 @@ func TestCollectPackages_ClustersRedisError(t *testing.T) {
 
 	con.AddHook(&failScanHook{failOn: 2})
 
-	got, err := collectPackages(context.Background(), con, config.PackageNames{})
+	got, err := collectPackages(context.Background(), con, packagenames.Map{})
 	if err == nil {
 		t.Fatalf("collectPackages() error = nil, want error")
 	}
@@ -184,7 +184,7 @@ func TestCollectPackages_ClustersEmpty(t *testing.T) {
 	})
 	defer con.Close()
 
-	got, err := collectPackages(context.Background(), con, config.PackageNames{})
+	got, err := collectPackages(context.Background(), con, packagenames.Map{})
 	if err != nil {
 		t.Fatalf("collectPackages() error = %v, want nil", err)
 	}
@@ -207,7 +207,7 @@ func TestCollectPackages_ClustersWithData(t *testing.T) {
 	})
 	defer con.Close()
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{
 		"elasticsearch": {"cve": {"package": "elasticsearch"}}
 	}`), &packageNames); err != nil {
@@ -240,7 +240,7 @@ func TestCollectPackages_SkipsEmptyName(t *testing.T) {
 	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"": {"current_version": "1.0"}, "mysql": {"current_version": "8.0"}}}`)
 	mr.Set("22222222-2222-2222-2222-222222222222", `{"helm_charts": [{"chart_name": "", "version": "1.0"}]}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"": {"cve": {"package": "empty"}}, "mysql": {"cve": {"package": "mysql"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestCollectPackages_SkipsEmptyVersion(t *testing.T) {
 	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"redis": {"current_version": ""}, "mysql": {"current_version": "8.0"}}}`)
 	mr.Set("22222222-2222-2222-2222-222222222222", `{"helm_charts": [{"chart_name": "elasticsearch", "version": ""}]}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"redis": {"cve": {"package": "redis"}}, "mysql": {"cve": {"package": "mysql"}}, "elasticsearch": {"cve": {"package": "elasticsearch"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestCollectPackages_SkipsUnknownVersion(t *testing.T) {
 	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"redis": {"current_version": "unknown"}, "mysql": {"current_version": "8.0"}}}`)
 	mr.Set("22222222-2222-2222-2222-222222222222", `{"helm_charts": [{"chart_name": "elasticsearch", "version": "unknown"}]}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"redis": {"cve": {"package": "redis"}}, "mysql": {"cve": {"package": "mysql"}}, "elasticsearch": {"cve": {"package": "elasticsearch"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestCollectPackages_DuplicateVersionsMerged(t *testing.T) {
 	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"redis": {"current_version": "7.2"}}}`)
 	mr.Set("22222222-2222-2222-2222-222222222222", `{"packages": {"redis": {"current_version": "7.2"}}}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"redis": {"cve": {"package": "redis"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -345,7 +345,7 @@ func TestCollectPackages_HostAndChartSameName(t *testing.T) {
 	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"elasticsearch": {"current_version": "8.5"}}}`)
 	mr.Set("22222222-2222-2222-2222-222222222222", `{"helm_charts": [{"chart_name": "elasticsearch", "version": "8.5.1"}]}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"elasticsearch": {"cve": {"package": "elasticsearch"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestCollectPackages_SkipsAbsentInMap(t *testing.T) {
 
 	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"redis": {"current_version": "7.2"}, "mysql": {"current_version": "8.0"}}}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"mysql": {"cve": {"package": "mysql"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -397,7 +397,7 @@ func TestCollectPackages_RenamesByMap(t *testing.T) {
 
 	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"debian": {"current_version": "12"}}}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"debian": {"cve": {"package": "debian_linux"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -425,7 +425,7 @@ func TestCollectPackages_TwoNamesMerged(t *testing.T) {
 	mr.Set("22222222-2222-2222-2222-222222222222", `{"packages": {"postgresql": {"current_version": "16"}}}`)
 	mr.Set("33333333-3333-3333-3333-333333333333", `{"packages": {"postgres": {"current_version": "17"}}}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"postgresql": {"cve": {"package": "postgresql"}}, "postgres": {"cve": {"package": "postgresql"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -450,7 +450,7 @@ func TestCollectPackages_EmptyMap(t *testing.T) {
 
 	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"redis": {"current_version": "7.2"}}}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}
@@ -463,6 +463,24 @@ func TestCollectPackages_EmptyMap(t *testing.T) {
 	expected := []Package{}
 	if !reflect.DeepEqual(result, expected) {
 		t.Errorf("expected %v, got %v", expected, result)
+	}
+}
+
+func TestCollectPackages_SkipsEmptyCVEName(t *testing.T) {
+	mr := miniredis.RunT(t)
+	con := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	mr.Set("11111111-1111-1111-1111-111111111111", `{"packages": {"redis": {"current_version": "7.2"}}}`)
+
+	names, err := packagenames.Parse(`{"redis": {"eol": {"package": "redis"}}}`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	result, err := collectPackages(context.Background(), con, names)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result) != 0 {
+		t.Errorf("expected no packages, got %v", result)
 	}
 }
 
@@ -480,7 +498,7 @@ func TestCollectPackages_SortsPackagesAndVersions(t *testing.T) {
 	mr.Set("22222222-2222-2222-2222-222222222222", `{"packages": {"redis": {"current_version": "6.2"}, "elasticsearch": {"current_version": "8.5"}}}`)
 	mr.Set("33333333-3333-3333-3333-333333333333", `{"packages": {"redis": {"current_version": "7.0"}}}`)
 
-	var packageNames config.PackageNames
+	var packageNames packagenames.Map
 	if err := json.Unmarshal([]byte(`{"redis": {"cve": {"package": "redis"}}, "mysql": {"cve": {"package": "mysql"}}, "elasticsearch": {"cve": {"package": "elasticsearch"}}}`), &packageNames); err != nil {
 		t.Fatalf("unmarshal packageNames: %v", err)
 	}

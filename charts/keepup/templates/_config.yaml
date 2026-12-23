@@ -35,6 +35,20 @@
       name: keepup-config
       key: TTL_SECONDS
 
+- name: CVE_TTL_SECONDS
+  valueFrom:
+    configMapKeyRef:
+      name: keepup-config
+      key: CVE_TTL_SECONDS
+
+{{- if .Values.packageNames }}
+- name: PACKAGE_NAMES
+  valueFrom:
+    configMapKeyRef:
+      name: keepup-config
+      key: PACKAGE_NAMES
+{{- end }}
+
 - name: API_TOKEN
   valueFrom:
     secretKeyRef:

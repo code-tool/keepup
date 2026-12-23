@@ -2,8 +2,8 @@ package handler
 
 import (
 	"context"
-    "encoding/json"
-    "keepup/src/config"
+	"encoding/json"
+	"keepup/src/packagenames"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var testPackageNames config.PackageNames
+var testPackageNames packagenames.Map
 
 func init() {
 	if err := json.Unmarshal([]byte(`{
@@ -220,5 +220,25 @@ func TestIsEOLReached(t *testing.T) {
 		if got := isEOLReached(tc.eol, now); got != tc.want {
 			t.Errorf("isEOLReached(%q) = %t, want %t", tc.eol, got, tc.want)
 		}
+	}
+}
+
+func TestUpdateEOLCache_SkipsEmptyAndDuplicateProducts(t *testing.T) {
+	con := newTestClient(t)
+	hits := newFakeEOLAPI(t)
+
+	names, err := packagenames.Parse(`{
+		"redis":    {"eol": {"package": "redis"}},
+		"redis-ha": {"eol": {"package": "redis"}},
+		"proxysql": {"cve": {"package": "proxysql"}}
+	}`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := updateEOLCache(context.Background(), con, names); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected 1 request, got %d", got)
 	}
 }
