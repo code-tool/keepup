@@ -14,19 +14,19 @@ var (
 	numberRe       = regexp.MustCompile(`\d+`)
 )
 
-// upstreamVersion strips the Debian epoch and revision: "1:8.4.5-5-1.bookworm" -> "8.4.5-5".
-func upstreamVersion(debVersion string) string {
+// UpstreamVersion strips the Debian epoch and revision: "1:8.4.5-5-1.bookworm" -> "8.4.5-5".
+func UpstreamVersion(debVersion string) string {
 	if _, rest, found := strings.Cut(debVersion, ":"); found {
 		debVersion = rest
 	}
 	if i := strings.LastIndex(debVersion, "-"); i >= 0 {
 		debVersion = debVersion[:i]
 	}
-	return cleanVersion(debVersion)
+	return CleanVersion(debVersion)
 }
 
-// cleanVersion returns the leading numeric part, or "" if there is none.
-func cleanVersion(version string) string {
+// CleanVersion returns the leading numeric part, or "" if there is none.
+func CleanVersion(version string) string {
 	return strings.TrimPrefix(versionRe.FindString(version), "v")
 }
 

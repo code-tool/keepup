@@ -81,6 +81,26 @@ func TestRunCVECollection(t *testing.T) {
 		t.Errorf("unexpected number of CVEs per version: %v", got)
 	}
 
+	summaries, err := LoadSummaries(context.Background(), con)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summaries) != 2 {
+		t.Errorf("expected summaries only for the checked versions, got %v", summaries)
+	}
+	for _, summary := range summaries {
+		total := 0
+		for _, count := range summary.Counts {
+			total += count
+		}
+		if total != got[summary.Version] {
+			t.Errorf("summary %v doesn't match %d saved CVEs", summary, got[summary.Version])
+		}
+	}
+	if ttl := mr.TTL("cve_summary:redis:7.2.4"); ttl != time.Minute {
+		t.Errorf("unexpected summary TTL %v", ttl)
+	}
+
 	data, err := mr.Get("cve:CVE-2025-49844:redis:7.2.4")
 	if err != nil {
 		t.Fatalf("CVE-2025-49844 is missing: %v", err)

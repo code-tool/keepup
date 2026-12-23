@@ -139,7 +139,7 @@ func (c *KubernetesClusters) ScanClusters(ctx context.Context, con *redis.Client
 	for iter.Next(ctx) {
 		uid, err := uuid.Parse(iter.Val())
 		if err != nil {
-			if iter.Val() != eolCacheKey && !strings.HasPrefix(iter.Val(), "cve:") {
+			if iter.Val() != eolCacheKey && !strings.HasPrefix(iter.Val(), "cve:") && !strings.HasPrefix(iter.Val(), "cve_summary:") {
 				log.Printf("Cannot parse UUID: %s, %v", iter.Val(), err)
 			}
 			continue
