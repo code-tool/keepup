@@ -171,3 +171,24 @@ func TestPackageVersionsInsert_ExpiredFollowsEOLDate(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageVersionsInsert_KeepsFullVersion(t *testing.T) {
+	ctx := context.Background()
+	con := newTestClient(t)
+	c := &PackageVersionss{}
+
+	const full = "6:7.4.7-1rl1~bookworm1"
+	id, err := c.Insert(PackageVersions{
+		Packages: map[string]PackageDetail{"redis": {CurrentVersion: full}},
+	}, ctx, con, noopQuery, 60)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	stored, err := c.Retrieve(id, ctx, con)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := stored.Packages["redis"]; got.FullVersion != full || got.CurrentVersion != "7.4" {
+		t.Errorf("unexpected versions: %+v", got)
+	}
+}

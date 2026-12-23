@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"keepup/src/config"
 	"keepup/src/cve"
 	"keepup/src/handler"
 	"keepup/src/metrics"
+	"keepup/src/packagenames"
 	"keepup/src/portfolio"
 	"log"
 	"net/http"
@@ -62,8 +62,8 @@ func main() {
 		log.Fatalf("Can't configure CVE_TTL_SECONDS: %v", err)
 	}
 
-	var packageNames config.PackageNames
-	if err := json.Unmarshal([]byte(config.GetConfig().PACKAGE_NAMES), &packageNames); err != nil {
+	packageNames, err := packagenames.Parse(config.GetConfig().PACKAGE_NAMES)
+	if err != nil {
 		log.Fatalf("Can't configure PACKAGE_NAMES: %v", err)
 	}
 

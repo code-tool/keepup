@@ -8,11 +8,6 @@ import (
 	"github.com/joho/godotenv"
 )
 
-type PackageNames map[string]struct {
-	EOL struct{ Package string }
-	CVE struct{ Package string }
-}
-
 type Config struct {
 	APP_ENV         string `env:"APP_ENV"`
 	API_TOKEN       string `env:"API_TOKEN"`
@@ -46,7 +41,10 @@ func init() {
 		os.Setenv("LISTEN_PORT", "9101")
 	}
 	if _, found := os.LookupEnv("PACKAGE_NAMES"); !found {
-		os.Setenv("PACKAGE_NAMES", "{}")
+		os.Setenv("PACKAGE_NAMES", "")
+	}
+	if _, found := os.LookupEnv("CVE_TTL_SECONDS"); !found {
+		os.Setenv("CVE_TTL_SECONDS", "43200")
 	}
 
 	config = &Config{}

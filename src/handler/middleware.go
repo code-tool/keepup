@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"keepup/src/config"
+	"keepup/src/packagenames"
 	"log"
 	"net/http"
 	"strings"
@@ -22,7 +22,7 @@ type PackageVersionsHandler struct {
 	Context         context.Context
 	ApiToken        string
 	TTL             int
-	PackageNames    config.PackageNames
+	PackageNames    packagenames.Map
 }
 type PackageDocument struct {
 	Packages map[string]string `json:"packages"`
@@ -43,7 +43,7 @@ type KubernetesClusterMiddleware struct {
 	Context      context.Context
 	ApiToken     string
 	TTL          int
-	PackageNames config.PackageNames
+	PackageNames packagenames.Map
 }
 
 type ClusterDocument struct {

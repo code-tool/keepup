@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"keepup/src/config"
+	"keepup/src/packagenames"
 	"log"
 	"net/http"
 	"strings"
@@ -25,13 +25,16 @@ var eolAPIBaseURL = "https://endoflife.date/api"
 // Returns the newest released version of the product and the EOL of the release cycle
 // that currentVersion belongs to. The product name is taken from packageNames by packageName.
 // Packages absent in packageNames, and products not on endoflife.date, are reported as unknown.
-func queryEndOfLifeAPI(packageName, currentVersion string, ctx context.Context, con *redis.Client, packageNames config.PackageNames) (string, string, error) {
+func queryEndOfLifeAPI(packageName, currentVersion string, ctx context.Context, con *redis.Client, packageNames packagenames.Map) (string, string, error) {
 	names, exists := packageNames[packageName]
 	if !exists {
 		log.Printf("EOL: %s skipping because absent in map", packageName)
 		return "unknown", "false", nil
 	}
 	productName := names.EOL.Package
+	if productName == "" {
+		return "unknown", "false", nil
+	}
 
 	response, err := getEOLData(ctx, con, productName)
 	if err != nil {
@@ -75,13 +78,16 @@ func findEOLCycle(entries []EndOfLifeEntry, version string) (EndOfLifeEntry, boo
 	return EndOfLifeEntry{}, false
 }
 
-func updateEOLCache(ctx context.Context, con *redis.Client, packageNames config.PackageNames) error {
+func updateEOLCache(ctx context.Context, con *redis.Client, packageNames packagenames.Map) error {
 	products := map[string][]EndOfLifeEntry{}
 	ttl := eolCacheTTL
 
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	for _, names := range packageNames {
 		productName := names.EOL.Package
+		if _, fetched := products[productName]; fetched || productName == "" {
+			continue
+		}
 		apiURL := fmt.Sprintf("%s/%s.json", eolAPIBaseURL, productName)
 		entries, err := fetchEOLEntries(httpClient, apiURL)
 		if err != nil {

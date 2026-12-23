@@ -103,8 +103,8 @@ Config is loaded from environment variables. If `APP_ENV` is unset, `keepup` loa
 | `REDIS_PORT` | `6379` | Redis port |
 | `REDIS_DBNO` | `7` | Redis logical DB number |
 | `TTL_SECONDS` | `300` | expiry for every stored entry |
-| `CVE_TTL_SECONDS` | `43200` | expiry for every stored CVE (`cve:*` keys) |
-| `PACKAGE_NAMES` | see [below](#package-names-map) | JSON map of package names for EOL and CVE lookups; code default `{}` when unset |
+| `CVE_TTL_SECONDS` | `43200` | expiry for every stored CVE (`cve:*` keys); code default `43200` |
+| `PACKAGE_NAMES` | see [below](#package-names-map) | JSON map of package names for EOL and CVE lookups; replaces the built-in map when set |
 | `PORTFOLIO_DIR` | none | optional, directory with team maintenance catalogs, enables the [maintenance portfolio](#maintenance-portfolio) metrics when set |
 
 ### Package names map
@@ -118,8 +118,10 @@ PACKAGE_NAMES='{
 }'
 ```
 
-- `eol.package` - product name on `endoflife.date`;
-- `cve.package` - product name in NVD CPE names;
+The built-in map is `src/packagenames/default.json`. `PACKAGE_NAMES` replaces it as a whole, so list every product you need (Helm: `packageNames`).
+
+- `eol.package` - product name on `endoflife.date`; optional, omit to skip EOL enrichment;
+- `cve.package` - product name in NVD CPE names; optional, omit to skip CVE collection;
 - packages absent from the map are skipped by both EOL enrichment and CVE collection (with a log line);
 - the map is read once at startup - restart `keepup` to apply changes (and see the EOL cache note in [How it works](#how-it-works)).
 
@@ -144,7 +146,7 @@ All data endpoints require an `x-api-token` header matching `API_TOKEN`, and acc
 }
 ```
 
-`host_ip`, `data_center`, `team`, and `environment` are pulled out of the map and stored as entity metadata; every remaining key is treated as a package name -> installed version pair. Each package is enriched with `current_version_eof`, `newest_version`, and `expired` before being persisted.
+`host_ip`, `data_center`, `team`, and `environment` are pulled out of the map and stored as entity metadata; every remaining key is treated as a package name -> installed version pair. The version is stored both as sent (`full_version`) and as `major.minor` (`current_version`). Each package is enriched with `current_version_eof`, `newest_version`, and `expired` before being persisted.
 
 ### `PUT /helm-cluster`
 
@@ -251,8 +253,6 @@ Unit tests cover the cve, handler, metrics and portfolio packages against an in-
 ```bash
 go test ./...
 ```
-
-The `cve`, `handler` and `metrics` packages load the config at test start, and `go test` runs each package from its own directory. Without `APP_ENV` set, each of them needs a copy of `src/.env` in its directory (`src/cve/`, `src/handler/`, `src/metrics/`); otherwise the test panics with `Error loading .env file.`
 
 An end-to-end shell script also exercises both endpoints against a running server:
 

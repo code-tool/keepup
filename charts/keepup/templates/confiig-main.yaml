@@ -9,3 +9,7 @@ data:
   REDIS_PORT: {{ .Values.redisPort | quote }}
   REDIS_DBNO: {{ .Values.redisDbNo | quote }}
   TTL_SECONDS: {{ .Values.ttlSeconds | quote }}
+  CVE_TTL_SECONDS: {{ .Values.cveTtlSeconds | quote }}
+  {{- with .Values.packageNames }}
+  PACKAGE_NAMES: {{ toJson . | quote }}
+  {{- end }}
