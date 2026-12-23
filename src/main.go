@@ -68,7 +68,9 @@ func main() {
 	}
 
 	if *run == "cve" {
-		cve.RunCVECollection(ctx, con, cveTTLSeconds, packageNames)
+		if err := cve.RunCVECollection(ctx, con, cveTTLSeconds, packageNames); err != nil {
+			log.Fatalf("CVE collection: %v", err)
+		}
 		return
 	}
 

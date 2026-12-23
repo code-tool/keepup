@@ -96,4 +96,4 @@ cveTtlSeconds: '43200'
 packageNames: {}
 #  redis:
 #    eol: {package: redis}
-#    cve: {package: redis}
+#    cve: ["redis:redis"]
