@@ -75,7 +75,7 @@ spec:
         - name: portfolio
           projected:
             sources:
-              {{- if .Values.portfolio.teams }}
+              {{- if or .Values.portfolio.defaults .Values.portfolio.teams }}
               - configMap:
                   name: keepup-portfolio
               {{- end }}

@@ -122,7 +122,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("Can't load maintenance portfolio from %s: %v", dir, err)
 		}
-		log.Printf("Loaded maintenance portfolio for %d team(s) from %s", len(catalog.Teams), dir)
+		log.Printf("Loaded maintenance portfolio for %d team(s) from %s, shared norms: %t", len(catalog.Teams), dir, catalog.Defaults != nil)
 		prometheus.MustRegister(metrics.MaintenanceCollector{
 			Portfolio:   catalog,
 			PackageInfo: PackageHandler,

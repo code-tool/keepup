@@ -70,7 +70,7 @@ func gauge(t *testing.T, g prometheus.Gatherer, name string, labels map[string]s
 }
 
 func objLabels(env, object, source, key string) map[string]string {
-	return map[string]string{"team": "team-a", "environment": env, "object": object, "source": source, "key": key}
+	return map[string]string{"team": "team-a", "environment": env, "object": object, "source": source, "key": key, "norm": "team"}
 }
 
 func uncatLabels(team, env, source, key string) map[string]string {
@@ -96,6 +96,10 @@ func newRegistry(t *testing.T, seed seedFunc) *prometheus.Registry {
 		},
 	}}}
 
+	return registryFor(ctx, client, catalog)
+}
+
+func registryFor(ctx context.Context, client *redis.Client, catalog *portfolio.Portfolio) *prometheus.Registry {
 	reg := prometheus.NewPedanticRegistry()
 	reg.MustRegister(MaintenanceCollector{
 		Portfolio: catalog,
@@ -132,7 +136,7 @@ func TestMaintenanceCollector(t *testing.T) {
 		labels map[string]string
 		want   float64
 	}{
-		{"maintenance_capacity_hours", map[string]string{"team": "team-a"}, 59.4 * 8},
+		{"maintenance_capacity_hours", map[string]string{"team": "team-a", "catalog": "team"}, 59.4 * 8},
 		{"maintenance_objects", objLabels("prod", "mongo replicaset", "package", "mongodb"), 3},
 		{"maintenance_hours_annual", objLabels("prod", "mongo replicaset", "package", "mongodb"), 3},
 		{"maintenance_objects", objLabels("prod", "redis sentinel", "package", "redis"), 0},
@@ -160,7 +164,7 @@ func TestMaintenanceCollector(t *testing.T) {
 			t.Errorf("unexpected series %v", labels)
 		}
 	}
-	if _, ok := gauge(t, reg, "maintenance_capacity_hours", map[string]string{"team": "other"}); ok {
+	if _, ok := gauge(t, reg, "maintenance_capacity_hours", map[string]string{"team": "other", "catalog": "default"}); ok {
 		t.Error("unexpected capacity series for team other")
 	}
 }
@@ -173,5 +177,77 @@ func TestMaintenanceCollectorEmptyInventory(t *testing.T) {
 	}
 	if got, ok := gauge(t, reg, "maintenance_hours_annual", objLabels("prod", "sentry", "static", "")); !ok || got != 48 {
 		t.Errorf("sentry hours = %v (found %v), want 48", got, ok)
+	}
+}
+
+func TestMaintenanceCollectorDefaults(t *testing.T) {
+	ctx := context.Background()
+	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	for _, team := range []string{"team-a", "no-file", "unknown", ""} {
+		store(t, ctx, client, host(team, "prod", map[string]string{"redis": "7.0", "mongodb": "7.0", "php": "8.2"}))
+	}
+	store(t, ctx, client, cluster("no-file", "non-prod", [2]string{"redis", "a"}))
+
+	defaults, err := portfolio.ParseDefaults([]byte(`
+capacity_days: 100
+objects:
+  - {name: redis, source: package, key: redis, maintenances_per_year: 2, hours_per_object: 1, automation_factor: 1}
+  - {name: mongo, source: package, key: mongodb, maintenances_per_year: 3, hours_per_object: 1, automation_factor: 1}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := portfolio.Parse([]byte(`
+team: team-a
+objects:
+  - {source: package, key: redis, environment: prod, hours_per_object: 5}
+exclude:
+  - {source: package, key: php}
+`), defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := registryFor(ctx, client, &portfolio.Portfolio{Teams: []portfolio.Team{team}, Defaults: defaults})
+
+	obj := func(team, object, key, norm string) map[string]string {
+		return map[string]string{"team": team, "environment": "prod", "object": object, "source": "package", "key": key, "norm": norm}
+	}
+	capacity := func(team, catalog string) map[string]string {
+		return map[string]string{"team": team, "catalog": catalog}
+	}
+	cases := []struct {
+		metric string
+		labels map[string]string
+		want   float64
+	}{
+		{"maintenance_hours_annual", obj("team-a", "redis", "redis", "team"), 10},
+		{"maintenance_hours_annual", obj("team-a", "mongo", "mongodb", "default"), 3},
+		{"maintenance_capacity_hours", capacity("team-a", "team"), 800},
+		{"maintenance_hours_annual", obj("no-file", "redis", "redis", "default"), 2},
+		{"maintenance_objects", obj("no-file", "mongo", "mongodb", "default"), 1},
+		{"maintenance_capacity_hours", capacity("no-file", "default"), 800},
+		{"maintenance_uncatalogued_objects", uncatLabels("no-file", "prod", "package", "php"), 1},
+		{"maintenance_uncatalogued_objects", uncatLabels("no-file", "non-prod", "helm", "redis"), 1},
+		{"maintenance_objects", obj("unknown", "redis", "redis", "default"), 2},
+	}
+	for _, tc := range cases {
+		got, ok := gauge(t, reg, tc.metric, tc.labels)
+		if !ok || math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("%s%v = %v (found %v), want %v", tc.metric, tc.labels, got, ok, tc.want)
+		}
+	}
+
+	absent := []struct {
+		metric string
+		labels map[string]string
+	}{
+		{"maintenance_objects", obj("team-a", "redis", "redis", "default")},
+		{"maintenance_uncatalogued_objects", uncatLabels("team-a", "prod", "package", "php")},
+		{"maintenance_capacity_hours", capacity("unknown", "default")},
+	}
+	for _, tc := range absent {
+		if _, ok := gauge(t, reg, tc.metric, tc.labels); ok {
+			t.Errorf("unexpected series %s%v", tc.metric, tc.labels)
+		}
 	}
 }

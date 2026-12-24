@@ -66,9 +66,19 @@ tolerations: []
 #    operator: "Exists"
 #    effect: "NoSchedule"
 
-# Per-team maintenance catalogs
+# Maintenance catalogs
 portfolio:
   enabled: false
+  # Shared norms for all teams, a team catalog overrides them field by field
+  defaults: {}
+  #  capacity_days: 60.0
+  #  objects:
+  #    - name: mongo replicaset
+  #      source: package
+  #      key: mongodb
+  #      maintenances_per_year: 2
+  #      hours_per_object: 0.5
+  #      automation_factor: 1
   teams: {}
   #  team-a:
   #    capacity_days: 59.4
@@ -80,7 +90,7 @@ portfolio:
   #        maintenances_per_year: 2
   #        hours_per_object: 0.5
   #        automation_factor: 1
-  # ConfigMaps managed elsewhere, each with one or more <team>.yaml keys
+  # ConfigMaps managed elsewhere, each with <team>.yaml and/or defaults.yaml keys
   existingConfigMaps: []
 
 apiToken: ''

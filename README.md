@@ -105,7 +105,7 @@ Config is loaded from environment variables. If `APP_ENV` is unset, `keepup` loa
 | `TTL_SECONDS` | `300` | expiry for every stored entry |
 | `CVE_TTL_SECONDS` | `43200` | expiry for every stored CVE (`cve:*` keys); code default `43200` |
 | `PACKAGE_NAMES` | see [below](#package-names-map) | JSON map of package names for EOL and CVE lookups; replaces the built-in map when set |
-| `PORTFOLIO_DIR` | none | optional, directory with team maintenance catalogs, enables the [maintenance portfolio](#maintenance-portfolio) metrics when set |
+| `PORTFOLIO_DIR` | none | optional, directory with maintenance catalogs, enables the [maintenance portfolio](#maintenance-portfolio) metrics when set |
 
 ### Package names map
 
@@ -259,20 +259,57 @@ objects:
     automation_factor: 1
 ```
 
+`environment` can be omitted for `package` and `helm`: the entry then applies to both environments, and an entry with an explicit `environment` takes precedence.
+
+### Shared norms
+
+An optional `defaults.yaml` in the same directory holds norms shared by all teams, so the portfolio is built from what agents report and team files list only the differences:
+
+```yaml
+capacity_days: 60.0       # optional, for teams that don't set their own
+hours_per_day: 8          # optional
+objects:                  # package and helm only
+  - name: redis
+    source: package
+    key: redis
+    maintenances_per_year: 2
+    hours_per_object: 1
+    automation_factor: 1
+```
+
+```yaml
+team: team-a
+objects:
+  - source: package       # other fields come from defaults.yaml
+    key: redis
+    hours_per_object: 0.5
+exclude:                  # don't count and don't report as uncatalogued
+  - source: package
+    key: elasticsearch
+    environment: prod     # optional, both when omitted
+    reason: counted as a static object # optional
+```
+
+- a missing field is taken from the team's entry for the same key without `environment`, then from `defaults.yaml`;
+- with `defaults.yaml`, every team found in the inventory is reported, even without its own file. Objects without a team go to `unknown`, which gets hours but no capacity;
+- without `defaults.yaml`, only teams with a catalog are reported.
+
+### Counting and metrics
+
 Object counts per `team` x `environment`:
 
 - `package` - hosts reporting the package with a known version (not `unknown`/empty);
 - `helm` - distinct `cluster` x `namespace` pairs where the chart is installed;
 - `static` - objects keepup cannot see and their number is set by hand in the catalog's `count` field.
 
-Unknown fields, unsupported `environment`/`source` values, non-positive costs and duplicate `(source, key, environment)` entries are rejected.
+Unknown fields, unsupported `environment`/`source` values, missing or non-positive costs, duplicate `(source, key, environment)` entries and entries listed in both `objects` and `exclude` are rejected.
 
 | Metric | Labels | Value |
 |---|---|---|
-| `maintenance_objects` | `team`, `environment`, `object`, `source`, `key` | object count |
+| `maintenance_objects` | `team`, `environment`, `object`, `source`, `key`, `norm` (`team` or `default`) | object count |
 | `maintenance_hours_annual` | same | `objects x maintenances_per_year x hours_per_object x automation_factor` |
-| `maintenance_capacity_hours` | `team` | `capacity_days x hours_per_day` |
-| `maintenance_uncatalogued_objects` | `team`, `environment`, `source`, `key` | inventory objects of a catalogued team that match no entry |
+| `maintenance_capacity_hours` | `team`, `catalog` (`team` - has its own file, `default` - has none) | `capacity_days x hours_per_day` |
+| `maintenance_uncatalogued_objects` | `team`, `environment`, `source`, `key` | inventory objects of a reported team that match no norm |
 
 ```promql
 sum by (team, environment) (maintenance_hours_annual) / 8                        # days per year
@@ -327,11 +364,14 @@ Maintenance catalogs are mounted into `/etc/keepup/portfolio` and enable the por
 ```yaml
 portfolio:
   enabled: true
+  defaults:                 # optional shared norms, rendered as defaults.yaml
+    capacity_days: 60.0
+    objects: [...]
   teams:                    # rendered into the keepup-portfolio ConfigMap, one <team>.yaml per key
     team-a:
       capacity_days: 60.0
       objects: [...]
-  existingConfigMaps: []    # or ConfigMaps managed elsewhere, each with <team>.yaml keys
+  existingConfigMaps: []    # or ConfigMaps managed elsewhere, each with <team>.yaml and/or defaults.yaml keys
 ```
 
 ## Releasing

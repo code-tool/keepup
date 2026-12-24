@@ -8,8 +8,16 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
+const (
+	fromTeam    = "team"
+	fromDefault = "default"
+
+	// agents that don't know their team
+	unknownTeam = "unknown"
+)
+
 var (
-	maintenanceObjectLabels = []string{Team, Environment, "object", "source", "key"}
+	maintenanceObjectLabels = []string{Team, Environment, "object", "source", "key", "norm"}
 
 	maintenanceObjectsDesc = prometheus.NewDesc(
 		"maintenance_objects",
@@ -24,11 +32,11 @@ var (
 	maintenanceCapacityHoursDesc = prometheus.NewDesc(
 		"maintenance_capacity_hours",
 		"Planned yearly maintenance capacity of a team",
-		[]string{Team}, nil,
+		[]string{Team, "catalog"}, nil,
 	)
 	maintenanceUncataloguedDesc = prometheus.NewDesc(
 		"maintenance_uncatalogued_objects",
-		"Inventory objects of a catalogued team that match no catalog entry",
+		"Inventory objects that match no maintenance norm",
 		[]string{Team, Environment, "source", "key"}, nil,
 	)
 )
@@ -39,8 +47,16 @@ type MaintenanceCollector struct {
 	ClusterInfo *handler.KubernetesClusterMiddleware
 }
 
-type inventoryKey struct {
-	team, environment, source, key string
+type inventory map[string]map[portfolio.Key]int
+
+func (i inventory) add(team, environment, source, key string) {
+	if team == "" {
+		team = unknownTeam
+	}
+	if i[team] == nil {
+		i[team] = make(map[portfolio.Key]int)
+	}
+	i[team][portfolio.Key{Source: source, Key: key, Environment: environment}]++
 }
 
 func (mc MaintenanceCollector) Describe(ch chan<- *prometheus.Desc) {
@@ -51,40 +67,64 @@ func (mc MaintenanceCollector) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func (mc MaintenanceCollector) Collect(ch chan<- prometheus.Metric) {
-	counts, err := mc.countInventory()
+	byTeam, err := mc.countInventory()
 	if err != nil {
 		log.Printf("Failed to count inventory for maintenance metrics: %v", err)
 		return
 	}
 
 	for _, team := range mc.Portfolio.Teams {
-		ch <- prometheus.MustNewConstMetric(maintenanceCapacityHoursDesc, prometheus.GaugeValue, team.CapacityHours(), team.Team)
+		ch <- prometheus.MustNewConstMetric(maintenanceCapacityHoursDesc, prometheus.GaugeValue, team.CapacityHours(), team.Team, fromTeam)
+		mc.collectTeam(ch, team, byTeam[team.Team])
+		delete(byTeam, team.Team)
+	}
 
-		catalogued := make(map[inventoryKey]bool)
-		for _, obj := range team.Objects {
-			var n float64
-			if obj.Source == portfolio.SourceStatic {
-				n = *obj.Count
-			} else {
-				k := inventoryKey{team.Team, obj.Environment, obj.Source, obj.Key}
-				n = float64(counts[k])
-				catalogued[k] = true
-			}
-			labels := []string{team.Team, obj.Environment, obj.Name, obj.Source, obj.Key}
-			ch <- prometheus.MustNewConstMetric(maintenanceObjectsDesc, prometheus.GaugeValue, n, labels...)
-			ch <- prometheus.MustNewConstMetric(maintenanceHoursAnnualDesc, prometheus.GaugeValue, n*obj.AnnualHoursPerObject(), labels...)
+	defaults := mc.Portfolio.Defaults
+	if defaults == nil {
+		return
+	}
+	for name, counts := range byTeam {
+		if name != unknownTeam {
+			ch <- prometheus.MustNewConstMetric(maintenanceCapacityHoursDesc, prometheus.GaugeValue, defaults.CapacityHours(), name, fromDefault)
 		}
-
-		for k, n := range counts {
-			if k.team == team.Team && !catalogued[k] {
-				ch <- prometheus.MustNewConstMetric(maintenanceUncataloguedDesc, prometheus.GaugeValue, float64(n), k.team, k.environment, k.source, k.key)
-			}
-		}
+		mc.collectTeam(ch, portfolio.Team{Team: name}, counts)
 	}
 }
 
-func (mc MaintenanceCollector) countInventory() (map[inventoryKey]int, error) {
-	counts := make(map[inventoryKey]int)
+func (mc MaintenanceCollector) collectTeam(ch chan<- prometheus.Metric, team portfolio.Team, counts map[portfolio.Key]int) {
+	emit := func(obj portfolio.Object, n float64, norm string) {
+		labels := []string{team.Team, obj.Environment, obj.Name, obj.Source, obj.Key, norm}
+		ch <- prometheus.MustNewConstMetric(maintenanceObjectsDesc, prometheus.GaugeValue, n, labels...)
+		ch <- prometheus.MustNewConstMetric(maintenanceHoursAnnualDesc, prometheus.GaugeValue, n*obj.AnnualHoursPerObject(), labels...)
+	}
+
+	catalogued := make(map[portfolio.Key]bool)
+	for _, obj := range team.Objects {
+		if obj.Source == portfolio.SourceStatic {
+			emit(obj, *obj.Count, fromTeam)
+			continue
+		}
+		k := portfolio.Key{Source: obj.Source, Key: obj.Key, Environment: obj.Environment}
+		catalogued[k] = true
+		emit(obj, float64(counts[k]), fromTeam)
+	}
+
+	for k, n := range counts {
+		if catalogued[k] || team.Excluded[k] {
+			continue
+		}
+		if mc.Portfolio.Defaults != nil {
+			if obj, ok := mc.Portfolio.Defaults.Objects[k]; ok {
+				emit(obj, float64(n), fromDefault)
+				continue
+			}
+		}
+		ch <- prometheus.MustNewConstMetric(maintenanceUncataloguedDesc, prometheus.GaugeValue, float64(n), team.Team, k.Environment, k.Source, k.Key)
+	}
+}
+
+func (mc MaintenanceCollector) countInventory() (inventory, error) {
+	counts := make(inventory)
 
 	hosts, err := mc.PackageInfo.PackageVersions.Scan(mc.PackageInfo.Context, mc.PackageInfo.Client)
 	if err != nil {
@@ -94,7 +134,7 @@ func (mc MaintenanceCollector) countInventory() (map[inventoryKey]int, error) {
 		env := inventoryEnvironment(host.Environment)
 		for name, details := range host.Packages {
 			if details.CurrentVersion != "" && details.CurrentVersion != "unknown" {
-				counts[inventoryKey{host.Team, env, portfolio.SourcePackage, name}]++
+				counts.add(host.Team, env, portfolio.SourcePackage, name)
 			}
 		}
 	}
@@ -110,7 +150,7 @@ func (mc MaintenanceCollector) countInventory() (map[inventoryKey]int, error) {
 			nsChart := [2]string{chart.ChartName, chart.ChartNamespace}
 			if !seen[nsChart] {
 				seen[nsChart] = true
-				counts[inventoryKey{cluster.Team, env, portfolio.SourceHelm, chart.ChartName}]++
+				counts.add(cluster.Team, env, portfolio.SourceHelm, chart.ChartName)
 			}
 		}
 	}
