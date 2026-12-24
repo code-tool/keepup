@@ -1,6 +1,7 @@
 package portfolio
 
 import (
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func TestParseValid(t *testing.T) {
-	team, err := Parse([]byte(validCatalog))
+	team, err := Parse([]byte(validCatalog), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -82,7 +83,7 @@ func TestParseValid(t *testing.T) {
 }
 
 func TestParseExplicitHoursPerDay(t *testing.T) {
-	team, err := Parse([]byte("team: team-a\ncapacity_days: 10\nhours_per_day: 6\nobjects:\n" + okObject))
+	team, err := Parse([]byte("team: team-a\ncapacity_days: 10\nhours_per_day: 6\nobjects:\n"+okObject), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestParseExplicitHoursPerDay(t *testing.T) {
 
 func TestParseSameKeyDifferentEnvironments(t *testing.T) {
 	nonProd := strings.Replace(okObject, "environment: prod", "environment: non-prod", 1)
-	if _, err := Parse([]byte(catalogWith(okObject + nonProd))); err != nil {
+	if _, err := Parse([]byte(catalogWith(okObject+nonProd)), nil); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -125,7 +126,7 @@ func TestParseInvalid(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Parse([]byte(tc.catalog))
+			_, err := Parse([]byte(tc.catalog), nil)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
 			}
@@ -178,6 +179,8 @@ func TestLoadDirErrors(t *testing.T) {
 		{"duplicate team", map[string]string{"a.yaml": validCatalog, "b.yaml": validCatalog}, `team "team-a" is already defined`},
 		{"invalid file", map[string]string{"team-a.yaml": invalid}, "team-a.yaml"},
 		{"empty dir", nil, "no team catalogs"},
+		{"invalid defaults", map[string]string{"defaults.yaml": "team: x\n", "team-a.yaml": validCatalog}, "field team not found"},
+		{"two defaults", map[string]string{"defaults.yaml": defaultNorms, "defaults.yml": defaultNorms}, "defaults are already defined"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -196,5 +199,219 @@ func TestLoadDirErrors(t *testing.T) {
 func TestLoadDirMissing(t *testing.T) {
 	if _, err := LoadDir(filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Fatal("expected error for missing directory")
+	}
+}
+
+const defaultNorms = `
+capacity_days: 100
+hours_per_day: 6
+objects:
+  - name: redis
+    source: package
+    key: redis
+    maintenances_per_year: 2
+    hours_per_object: 1
+    automation_factor: 1.5
+  - environment: non-prod
+    source: package
+    key: redis
+    hours_per_object: 0.5
+  - name: ingress controller
+    environment: prod
+    source: helm
+    key: ingress-nginx
+    maintenances_per_year: 4
+    hours_per_object: 0.25
+    automation_factor: 1
+`
+
+func mustDefaults(t *testing.T) *Defaults {
+	t.Helper()
+	d, err := ParseDefaults([]byte(defaultNorms))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return d
+}
+
+func hoursByEnvironment(team Team, key string) map[string]float64 {
+	res := make(map[string]float64)
+	for _, o := range team.Objects {
+		if o.Key == key {
+			res[o.Environment] = o.AnnualHoursPerObject()
+		}
+	}
+	return res
+}
+
+func TestParseDefaults(t *testing.T) {
+	d := mustDefaults(t)
+	if !almostEqual(d.CapacityHours(), 600) || len(d.Objects) != 3 {
+		t.Fatalf("unexpected defaults: %+v", d)
+	}
+	for env, want := range map[string]float64{"prod": 3, "non-prod": 1.5} {
+		o := d.Objects[Key{"package", "redis", env}]
+		if o.Name != "redis" || !almostEqual(o.AnnualHoursPerObject(), want) {
+			t.Errorf("%s = %+v, want %v hours", env, o, want)
+		}
+	}
+	if _, ok := d.Objects[Key{"helm", "ingress-nginx", "non-prod"}]; ok {
+		t.Error("prod norm must not apply to non-prod")
+	}
+}
+
+func TestParseDefaultsInvalid(t *testing.T) {
+	static := strings.Replace(okObject, "source: package", "source: static", 1) + "    count: 1\n"
+	cases := []struct {
+		name, catalog, wantErr string
+	}{
+		{"empty", "", "empty catalog"},
+		{"static", "objects:\n" + static, "not allowed in defaults"},
+		{"incomplete", "objects:\n  - {name: redis, source: package, key: redis}\n", "hours_per_object must be > 0"},
+		{"duplicate", "objects:\n" + okObject + okObject, "duplicates objects[0]"},
+		{"exclude", "exclude: []\n", "field exclude not found"},
+		{"negative capacity", "capacity_days: -1\n", "capacity_days must be >= 0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseDefaults([]byte(tc.catalog))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestParseWithDefaults(t *testing.T) {
+	cases := []struct {
+		name, catalog, key string
+		want               map[string]float64
+	}{
+		{"one field, both environments", `
+objects:
+  - {source: package, key: redis, maintenances_per_year: 4}
+`, "redis", map[string]float64{"prod": 6, "non-prod": 3}},
+		{"one environment", `
+objects:
+  - {source: package, key: redis, environment: prod, hours_per_object: 2}
+`, "redis", map[string]float64{"prod": 6}},
+		{"environment entry beats the common one", `
+objects:
+  - {source: package, key: redis, maintenances_per_year: 4, automation_factor: 1}
+  - {source: package, key: redis, environment: prod, maintenances_per_year: 1}
+`, "redis", map[string]float64{"prod": 1, "non-prod": 2}},
+		{"own object", `
+objects:
+  - {name: php, source: package, key: php, maintenances_per_year: 1, hours_per_object: 1, automation_factor: 1}
+`, "php", map[string]float64{"prod": 1, "non-prod": 1}},
+		{"common entry, one environment excluded", `
+objects:
+  - {source: package, key: redis, maintenances_per_year: 4}
+exclude:
+  - {source: package, key: redis, environment: prod}
+`, "redis", map[string]float64{"non-prod": 3}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			team, err := Parse([]byte("team: team-a\n"+tc.catalog), mustDefaults(t))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got := hoursByEnvironment(team, tc.key)
+			if len(got) != len(tc.want) {
+				t.Fatalf("hours = %v, want %v", got, tc.want)
+			}
+			for env, want := range tc.want {
+				if !almostEqual(got[env], want) {
+					t.Errorf("hours = %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestParseCapacityWithDefaults(t *testing.T) {
+	cases := []struct {
+		catalog string
+		want    float64
+	}{
+		{"team: team-a\n", 600},
+		{"team: team-a\ncapacity_days: 10\n", 60},
+		{"team: team-a\ncapacity_days: 0\n", 0},
+		{"team: team-a\nhours_per_day: 8\n", 800},
+	}
+	for _, tc := range cases {
+		team, err := Parse([]byte(tc.catalog), mustDefaults(t))
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", tc.catalog, err)
+		}
+		if !almostEqual(team.CapacityHours(), tc.want) {
+			t.Errorf("%q: CapacityHours = %v, want %v", tc.catalog, team.CapacityHours(), tc.want)
+		}
+	}
+}
+
+func TestParseExclude(t *testing.T) {
+	team, err := Parse([]byte(`
+team: team-a
+objects:
+  - {source: package, key: redis, environment: prod}
+exclude:
+  - {source: package, key: redis}
+  - {source: helm, key: ingress-nginx, environment: prod, reason: counted elsewhere}
+`), mustDefaults(t))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := map[Key]bool{
+		{"package", "redis", "non-prod"}:  true,
+		{"helm", "ingress-nginx", "prod"}: true,
+	}
+	if !maps.Equal(team.Excluded, want) {
+		t.Errorf("Excluded = %v, want %v", team.Excluded, want)
+	}
+}
+
+func TestParseWithDefaultsInvalid(t *testing.T) {
+	cases := []struct {
+		name, catalog, wantErr string
+	}{
+		{"incomplete norm without default", "objects:\n  - {name: php, source: package, key: php, hours_per_object: 1}\n", "maintenances_per_year must be > 0"},
+		{"default covers one environment only", "objects:\n  - {source: helm, key: ingress-nginx, hours_per_object: 1}\n", "(ingress-nginx) non-prod: "},
+		{"explicit zero", "objects:\n  - {source: package, key: redis, hours_per_object: 0}\n", "hours_per_object must be > 0"},
+		{"static without environment", "objects:\n  - {name: x, source: static, count: 1, maintenances_per_year: 1, hours_per_object: 1, automation_factor: 1}\n", `environment ""`},
+		{"in objects and exclude", "objects:\n  - {source: package, key: redis}\nexclude:\n  - {source: package, key: redis}\n", "also listed in objects"},
+		{"exclude static", "exclude:\n  - {source: static, key: x}\n", `source "static"`},
+		{"exclude without key", "exclude:\n  - {source: helm}\n", "key is required"},
+		{"exclude bad environment", "exclude:\n  - {source: helm, key: x, environment: dev}\n", `environment "dev"`},
+		{"exclude duplicate", "exclude:\n  - {source: helm, key: x}\n  - {source: helm, key: x}\n", "duplicate"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte("team: team-a\n"+tc.catalog), mustDefaults(t))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadDirDefaults(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "defaults.yaml"), defaultNorms)
+	p, err := LoadDir(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if p.Defaults == nil || len(p.Teams) != 0 {
+		t.Fatalf("unexpected portfolio: %+v", p)
+	}
+
+	writeFile(t, filepath.Join(dir, "a-team.yaml"), "team: a-team\nobjects:\n  - {source: package, key: redis, maintenances_per_year: 4}\n")
+	if p, err = LoadDir(dir); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(p.Teams) != 1 || len(p.Teams[0].Objects) != 2 {
+		t.Fatalf("unexpected teams: %+v", p.Teams)
 	}
 }

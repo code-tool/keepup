@@ -1,14 +1,21 @@
-{{- if and .Values.portfolio.enabled (not .Values.portfolio.teams) (not .Values.portfolio.existingConfigMaps) }}
-{{- fail "portfolio.enabled requires portfolio.teams or portfolio.existingConfigMaps" }}
+{{- if and .Values.portfolio.enabled (not .Values.portfolio.defaults) (not .Values.portfolio.teams) (not .Values.portfolio.existingConfigMaps) }}
+{{- fail "portfolio.enabled requires portfolio.defaults, portfolio.teams or portfolio.existingConfigMaps" }}
 {{- end }}
-{{- if and .Values.portfolio.enabled .Values.portfolio.teams }}
+{{- if hasKey (.Values.portfolio.teams | default dict) "defaults" }}
+{{- fail "portfolio.teams.defaults is reserved, use portfolio.defaults for shared norms" }}
+{{- end }}
+{{- if and .Values.portfolio.enabled (or .Values.portfolio.defaults .Values.portfolio.teams) }}
 kind: ConfigMap
 apiVersion: v1
 metadata:
   name: keepup-portfolio
 data:
+  {{- with .Values.portfolio.defaults }}
+  defaults.yaml: |
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   {{- range $team, $catalog := .Values.portfolio.teams }}
   {{ $team }}.yaml: |
-    {{- toYaml (merge (dict "team" $team) $catalog) | nindent 4 }}
+    {{- toYaml (merge (dict "team" $team) ($catalog | default dict)) | nindent 4 }}
   {{- end }}
 {{- end }}
