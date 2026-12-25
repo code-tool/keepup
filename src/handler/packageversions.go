@@ -84,6 +84,7 @@ func (c *PackageVersionss) Insert(
 		return uuid.Nil, err
 	}
 	pkg.Environment = env
+	pkg.Team = normalizeTeam(pkg.Team)
 
 	updatedPackages := make(map[string]PackageDetail)
 
@@ -124,12 +125,10 @@ func (c *PackageVersionss) Insert(
 		return pkg.IDPkg, ErrMarshalFailedPackage
 	}
 
-	var result string
-	result, err = con.Set(ctx, fmt.Sprint(pkg.IDPkg), data, time.Duration(ttl)*time.Second).Result()
+	_, err = con.Set(ctx, fmt.Sprint(pkg.IDPkg), data, time.Duration(ttl)*time.Second).Result()
 	if err != nil {
 		return pkg.IDPkg, ErrInsertFailedPackage
 	}
-	log.Printf("Creating %s: %s", pkg.IDPkg, result)
 	return pkg.IDPkg, nil
 }
 

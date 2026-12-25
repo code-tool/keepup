@@ -2,6 +2,8 @@
 
 A lightweight Prometheus exporter that collects infrastructure inventory pushed by remote agents - package versions (with end-of-life enrichment) and Kubernetes/Helm deployments - and exposes it as metrics. On demand, it also collects known vulnerabilities (CVEs) for the collected packages from the [NVD](https://nvd.nist.gov/).
 
+> `keepup` is a radar, not a scanner or a monitoring system: it shows what you run, what is ageing and where maintenance time goes. EOL, CVE and hours are estimates for planning, not an audit.
+
 `keepup` holds no state of its own: Redis is both the write buffer and the read source. Agents `PUT` JSON, `keepup` validates and stores it with a TTL, and Prometheus scrapes `/metrics` on demand.
 
 ## Contents
@@ -165,7 +167,17 @@ All data endpoints require an `x-api-token` header matching `API_TOKEN`, and acc
 
 `environment` (both endpoints) must be `prod` or `non-prod` (case-insensitive); it defaults to `prod` when omitted, and any other value is rejected with `400`.
 
+`team` is case-insensitive and stored in lowercase.
+
 Unlike the other two endpoints, the request body maps directly onto the stored struct (no wrapper key, no field filtering).
+
+### Request logs
+
+Every `PUT` is logged on one line. `WARNING=no-team` marks an empty or `unknown` team:
+
+```
+PUT /package-version status=200 WARNING=no-team team="unknown" environment="prod" host_ip="192.0.2.10" data_center="dc1" packages=12 xff="198.51.100.7" remote="192.0.2.1:41512" user_agent="agent/1.0"
+```
 
 ## CVE collection
 

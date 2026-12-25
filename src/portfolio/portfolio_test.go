@@ -177,6 +177,7 @@ func TestLoadDirErrors(t *testing.T) {
 		wantErr string
 	}{
 		{"duplicate team", map[string]string{"a.yaml": validCatalog, "b.yaml": validCatalog}, `team "team-a" is already defined`},
+		{"duplicate team in another case", map[string]string{"a.yaml": validCatalog, "b.yaml": strings.Replace(validCatalog, "team: team-a", "team: TEAM-A", 1)}, `team "team-a" is already defined`},
 		{"invalid file", map[string]string{"team-a.yaml": invalid}, "team-a.yaml"},
 		{"empty dir", nil, "no team catalogs"},
 		{"invalid defaults", map[string]string{"defaults.yaml": "team: x\n", "team-a.yaml": validCatalog}, "field team not found"},

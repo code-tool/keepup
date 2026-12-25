@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"keepup/src/packagenames"
-	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -75,6 +74,7 @@ func withAuth(apiToken string, methods map[string]http.HandlerFunc) http.Handler
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(http.StatusForbidden)
 			io.WriteString(w, "FORBIDDEN")
+			logRequest(r, http.StatusForbidden, `error="invalid x-api-token"`)
 			return
 		}
 		handlerFunc, ok := methods[strings.ToUpper(r.Method)]
@@ -94,6 +94,7 @@ func (p *PackageVersionsHandler) handleInsertPackages(w http.ResponseWriter, r *
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	err := json.NewDecoder(r.Body).Decode(&req)
 	if err != nil {
+		logRequest(r, http.StatusBadRequest, errorDetails(err))
 		http.Error(w, "Invalid request payload", http.StatusBadRequest)
 		return
 	}
@@ -127,15 +128,17 @@ func (p *PackageVersionsHandler) handleInsertPackages(w http.ResponseWriter, r *
 	}, ttl)
 
 	if errors.Is(err, ErrInvalidEnvironment) {
+		logRequest(r, http.StatusBadRequest, pkg.logDetails()+" "+errorDetails(err))
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if err != nil {
-		log.Printf("Failed to insert packages: %v", err)
+		logRequest(r, http.StatusInternalServerError, pkg.logDetails()+" "+errorDetails(err))
 		http.Error(w, "Failed to insert package data", http.StatusInternalServerError)
 		return
 	}
 
+	logRequest(r, http.StatusOK, pkg.logDetails())
 	res = IDDocumentPackage{ID: id}
 	err = json.NewEncoder(w).Encode(res)
 	if err != nil {
@@ -193,14 +196,12 @@ func (s *KubernetesClusterMiddleware) handleInsertCluster(w http.ResponseWriter,
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		log.Println("Failed to read request body:", err)
+		logRequest(r, http.StatusBadRequest, errorDetails(err))
 		http.Error(w, "Invalid request", http.StatusBadRequest)
 		return
 	}
-	// for debug
-	//log.Printf("Received JSON: %s", string(body))
 	if err := json.Unmarshal(body, &cluster); err != nil {
-		log.Println("Failed to parse JSON:", err)
+		logRequest(r, http.StatusBadRequest, errorDetails(err))
 		http.Error(w, "Invalid JSON format", http.StatusBadRequest)
 		return
 	}
@@ -209,18 +210,19 @@ func (s *KubernetesClusterMiddleware) handleInsertCluster(w http.ResponseWriter,
 		return queryEndOfLifeAPI(chartName, version, s.Context, s.Client, s.PackageNames)
 	}, s.TTL)
 	if errors.Is(err, ErrInvalidEnvironment) {
+		logRequest(r, http.StatusBadRequest, cluster.logDetails()+" "+errorDetails(err))
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if err != nil {
-		log.Println("Failed to insert cluster:", err)
+		logRequest(r, http.StatusInternalServerError, cluster.logDetails()+" "+errorDetails(err))
 		http.Error(w, "Failed to store data", http.StatusInternalServerError)
 		return
 	}
 
+	logRequest(r, http.StatusCreated, cluster.logDetails())
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(IDClusterDocument{ID: id})
-	//log.Printf("Cluster stored with ID: %s", id)
 }
 
 func (s *KubernetesClusterMiddleware) handleGetClusterByID(w http.ResponseWriter, r *http.Request) {
