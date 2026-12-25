@@ -18,8 +18,18 @@
   "nginx":         {"eol": {"package": "nginx"}, "cve": ["f5:nginx_open_source", "f5:nginx"]},
   "kibana":        {"eol": {"package": "kibana"}, "cve": ["elastic:kibana"]},
   "grafana":       {"eol": {"package": "grafana"}, "cve": ["grafana:grafana"]},
+  "clickhouse":    {"eol": {"package": "clickhouse"}, "cve": ["clickhouse:clickhouse"]},
+  "zookeeper":     {"eol": {"package": "zookeeper"}, "cve": ["apache:zookeeper"]},
+  "apache-kafka":  {"eol": {"package": "apache-kafka"}, "cve": ["apache:kafka"]},
+  "keycloak":      {"eol": {"package": "keycloak"}, "cve": ["redhat:keycloak", "redhat:build_of_keycloak"]},
+  "fluent-bit":    {"eol": {"package": "fluent-bit"}, "cve": ["treasuredata:fluent_bit"]},
+  "keda":          {"eol": {"package": "keda"}},
   "proxysql":      {"cve": ["proxysql:proxysql"]},
   "synapse":       {"cve": ["element:synapse", "matrix:synapse"]},
   "vaultwarden":   {"cve": ["dani-garcia:vaultwarden"]},
-  "flux-operator": {"cve": ["control-plane:flux_operator"]}
+  "flux-operator": {"cve": ["control-plane:flux_operator"]},
+  "eck-operator":  {"cve": ["elastic:elastic_cloud_on_kubernetes"]},
+  "cloudnative-pg": {"cve": ["linuxfoundation:cloudnativepg"]},
+  "frr":           {"cve": ["frrouting:frrouting"]},
+  "headscale":     {"cve": ["juanfont:headscale"]}
 }
