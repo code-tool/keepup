@@ -163,7 +163,7 @@ func Parse(data []byte, defaults *Defaults) (Team, error) {
 		errs.add("objects: at least one object is required")
 	}
 
-	t := Team{Team: f.Team, HoursPerDay: f.HoursPerDay}
+	t := Team{Team: strings.ToLower(strings.TrimSpace(f.Team)), HoursPerDay: f.HoursPerDay}
 	if f.CapacityDays != nil {
 		t.CapacityDays = *f.CapacityDays
 	}

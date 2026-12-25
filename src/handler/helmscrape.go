@@ -55,6 +55,7 @@ func (c *KubernetesClusters) InsertClusterData(
 		return uuid.Nil, err
 	}
 	cluster.Environment = env
+	cluster.Team = normalizeTeam(cluster.Team)
 
 	updatedHelmCharts := make([]HelmChartData, 0, len(cluster.HelmCharts))
 
@@ -111,7 +112,6 @@ func (c *KubernetesClusters) InsertClusterData(
 		return cluster.ID, ErrClusterInsertFailed
 	}
 
-	log.Printf("Cluster %s stored with ID: %s", cluster.ClusterName, cluster.ID)
 	return cluster.ID, nil
 }
 
