@@ -2,6 +2,15 @@ apiVersion: v1
 entries:
   keepup:
   - apiVersion: v2
+    appVersion: 2.1.1
+    created: "2026-12-25T12:36:31.556758619Z"
+    description: eondoflife.date version tracker service
+    digest: 93d69eaaba55fa20e407846e5c64c178a3d0b3fed6a8d14733fb3e64764012f2
+    name: keepup
+    urls:
+    - keepup-2.1.1.tgz
+    version: 2.1.1
+  - apiVersion: v2
     appVersion: 2.1.0
     created: "2026-12-24T18:59:59.917626734Z"
     description: eondoflife.date version tracker service
@@ -185,4 +194,4 @@ entries:
     urls:
     - keepup-1.0.0.tgz
     version: 1.0.0
-generated: "2026-12-24T18:59:59.917937445Z"
+generated: "2026-12-25T12:36:31.556949116Z"
