@@ -221,7 +221,7 @@ Errors and limits:
 - Network errors, `403`, `429` and `5xx` are tried 3 times, 30s apart. A product that still fails is skipped, the rest are collected, and the run exits with an error listing the failed products. CVEs from the previous run stay in Redis until their TTL expires.
 - Check the log for `NVD has no CVEs for ...` (a wrong name) and for an old `newest published` date (a renamed product).
 - An image tag without a patch version is reported as `.0` (`nginx:1.25` -> `1.25.0`), so CVEs fixed in later patches may be listed.
-- NVD publishes some CVEs without the affected products (status `Deferred` or `Awaiting Analysis`). They can't be matched, so `0` is not a proof that a version is safe. `ingress-nginx` is not in the map for this reason: about half of its CVEs, including the critical CVE-2025-1974, have no product data.
+- NVD publishes some CVEs without the affected products (status `Deferred` or `Awaiting Analysis`). They can't be matched, so `0` is not a proof that a version is safe. `ingress-nginx` is not in the map for this reason: about half of its CVEs, including the critical CVE-2025-1974, have no product data. `keda` has only `eol` for the same reason.
 - Fixes backported by a distribution without changing the upstream version are not recognized.
 - `mysql` covers both Oracle MySQL and Percona Server, so some CVEs may not apply to Percona builds.
 
